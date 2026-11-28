@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,writeFile} from 'node:fs/promises';
+import {mkdtemp,mkdir,readFile,writeFile} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {checkDemo} from './demo.mjs';
@@ -61,4 +63,31 @@ test('real data reads at the real clock',()=>{
   assert.equal(snapshotNow(unmarked,real),real);
   assert.equal(snapshotNow({...data,generatedAt:'unknown'},real),real,'a demo with no readable time falls back to the real clock');
   assert.equal(snapshotNow(null,real),real);
+});
+
+test('demo builds at different times have the same data and the same forecast',async()=>{
+  const dir=await mkdtemp(path.join(tmpdir(),'observatory-demo-'));
+  const builds=[];
+  for (const [index,clock] of ['2026-11-28T16:35:08Z','2026-11-28T17:02:41Z','2027-03-09T03:59:59Z'].entries()) {
+    const file=path.join(dir,`${index}.json`);
+    execFileSync(process.execPath,['--import',`data:text/javascript,Date.now=()=>${Date.parse(clock)}`,fileURLToPath(new URL('./preview.mjs',import.meta.url))],
+      {env:{...process.env,PREVIEW_OUT:file},stdio:'ignore'});
+    builds.push(JSON.parse(await readFile(file,'utf8')));
+  }
+  for (const build of builds) {
+    const week=build.glance.forecast.windows.find(window=>window.windowId==='seven_day');
+    assert.deepEqual([week.headline,week.resets,week.status,week.confidence,week.remaining],
+      ['Claude may run out Fri 2 PM','Resets Sun 12 PM','runs-out','high',40]);
+    assert.deepEqual(build,builds[0],'nothing in the snapshot depends on the build clock');
+  }
+});
+
+test('the sample week\'s forecast does not turn on the minute it is made',()=>{
+  for (let minute=0;minute<360;minute+=7) {
+    const now=Date.parse('2026-11-25T18:00:00Z')+minute*60000;
+    const week=sampleR2Combined(now).glance.forecast.windows.find(window=>window.windowId==='seven_day');
+    assert.equal(week.status,'runs-out',`minute ${minute}`);
+    const hours=(claimedRunout(week)-now)/3600000;
+    assert.ok(hours>44 && hours<52,`minute ${minute}: runs out ${hours.toFixed(1)} hours ahead, at the week's steady pace`);
+  }
 });
