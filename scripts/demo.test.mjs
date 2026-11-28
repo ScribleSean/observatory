@@ -4,10 +4,9 @@ import {mkdtemp,mkdir,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {checkDemo} from './demo.mjs';
-import {shiftDemoClock} from '../lib/demo-clock.mjs';
-import {combine} from '../lib/combine.mjs';
-import {ownSnapshot} from '../test/helpers.mjs';
-import {activityView} from '../lib/view-activity.mjs';
+import {snapshotNow} from '../lib/demo-clock.mjs';
+import {sampleR2Combined} from '../lib/sample-r2.mjs';
+import {claimedRunout,shown} from '../lib/forecast.mjs';
 import {freshness} from '../lib/panel-data.mjs';
 
 const fictional={demo:true,devices:[{host:'Mac',name:'Studio'},{host:'Windows',name:'Tower'},{host:'Linux',name:'Lab'}]};
@@ -34,95 +33,32 @@ test('the demo check passes fictional output and refuses anything else',async()=
   assert.ok(await refused({html:'<script type="module" src="/assets/index-a1.js"></script>'}));
 });
 
-test('the demo stays recent a week after build, including across UTC midnight',()=>{
-  const built=Date.parse('2026-02-25T23:50:00Z');
-  const snapshot=ownSnapshot('Mac',built);
-  snapshot.limitHistory=[{host:'Mac',status:'ok',checkedAt:snapshot.collectedAt,points:[{
-    p:'codex',w:'primary',o:'Mac',t:snapshot.collectedAt,r:81,x:snapshot.quota.windows[0].resetsAt,d:300,
-  }]}];
-  const data={demo:true,...combine([{host:'Mac',snapshot}],{now:built,generatedBy:'Mac'})};
+test('the demo reads its snapshot at the moment it was made, whatever the visitor\'s clock',()=>{
+  const built=Date.parse('2026-11-27T17:20:00Z');
+  const data=sampleR2Combined(built);
   const original=structuredClone(data);
-  for (const elapsed of [7*86400000,7*86400000+20*60000]) {
-    const now=built+elapsed;
-    assert.equal(activityView(data.view,{host:'Mac',period:'week',now}).series.at(-1).value,null);
-    assert.equal(freshness(data.devices[0].collectedAt,now).stale,true);
-    const shifted=shiftDemoClock(data,now);
-    const today=new Date(now).toISOString().slice(0,10);
-    assert.equal(shifted.generatedAt,new Date(now).toISOString());
-    assert.equal(freshness(shifted.devices[0].collectedAt,now).stale,false);
-    const activity=activityView(shifted.view,{host:'Mac',period:'week',now});
-    assert.equal(activity.anchor,today);
-    assert.equal(activity.series.at(-1).date,today);
-    assert.ok(activity.series.every(day=>day.value>0));
-    const codex=shifted.view.tokens.find(row=>row.host==='Mac');
-    assert.equal(codex.status,'ok');
-    assert.equal(codex.days[0].date,today);
-    assert.ok(codex.days[0].totalTokens>0);
-    assert.equal(now-Date.parse(shifted.view.activity.find(row=>row.host==='Mac').checkedAt),120000);
-    for (const row of [shifted.view,...Object.values(shifted.snapshots)]) {
-      assert.equal(Date.parse(row.quota.windows[0].resetsAt)-now,225*60000);
-      assert.equal(Date.parse(row.limitHistory[0].points[0].t),Date.parse(snapshot.collectedAt)+elapsed);
-      assert.equal(Date.parse(row.limitHistory[0].points[0].x)-now,225*60000);
+  for (const visitor of [built-3600000,built,built+3*3600000,built+7*86400000,built+40*86400000]) {
+    const now=snapshotNow(data,visitor);
+    assert.equal(now,built,'every visitor gets the snapshot\'s own now');
+    for (const record of [...data.glance.forecast.engines,...data.glance.forecast.windows]) {
+      const seen=shown(data.glance.forecast,record,now);
+      assert.equal(seen.stale,false,`${record.name}: the stored forecast is current at the demo's now`);
+      assert.equal(seen.headline,record.headline,'and shown exactly as stored');
+      const runout=claimedRunout(record);
+      if (runout!==null) assert.ok(runout>now && runout<Date.parse(record.resetsAt),`${record.headline} names a time ahead of now and before the reset`);
     }
-    const raw=shiftDemoClock({demo:true,generatedAt:data.generatedAt,projectTokens:snapshot.projectTokens},now).projectTokens[0];
-    assert.equal(raw.date,today);
-    assert.equal(Date.parse(raw.projects[0].sessions[0].start),Date.parse(snapshot.projectTokens[0].projects[0].sessions[0].start)+elapsed);
+    assert.ok(data.devices.filter(device=>!device.stale).every(device=>!freshness(device.collectedAt,now).stale),'a computer the demo shows as live reads as live');
   }
-  assert.deepEqual(data,original);
-  const live={...data,demo:false};
-  assert.strictEqual(shiftDemoClock(live,built+7*86400000),live);
+  assert.deepEqual(data,original,'the snapshot itself is never changed');
+});
+
+test('real data reads at the real clock',()=>{
+  const built=Date.parse('2026-11-27T17:20:00Z'), real=built+7*86400000;
+  const data=sampleR2Combined(built);
+  assert.equal(snapshotNow({...data,demo:false},real),real);
   const unmarked={...data};
   delete unmarked.demo;
-  assert.strictEqual(shiftDemoClock(unmarked,built+7*86400000),unmarked);
-  const invalid={...data,generatedAt:'unknown'};
-  assert.strictEqual(shiftDemoClock(invalid,built),invalid);
-});
-
-test('the demo hourly spread follows the viewer\'s hour, not the build hour',()=>{
-  const sum=hours=>hours.reduce((total,value)=>total+value,0);
-  for (const [builtAt,viewedAt] of [['2026-02-25T01:41:00Z','2026-03-04T20:30:00Z'],['2026-02-25T22:50:00Z','2026-03-04T03:10:00Z']]) {
-    const built=Date.parse(builtAt), now=Date.parse(viewedAt);
-    const snapshot=ownSnapshot('Mac',built);
-    const data={demo:true,...combine([{host:'Mac',snapshot}],{now:built,generatedBy:'Mac'})};
-    const shifted=shiftDemoClock(data,now);
-    const hour=new Date(now-120000).getUTCHours();
-    const nowView=activityView(shifted.view,{host:'Mac',period:'now',now});
-    assert.ok(nowView.total>0,`${builtAt} viewed ${viewedAt}: Now reads ${nowView.total}`);
-    const day=activityView(shifted.view,{host:'Mac',period:'day',now});
-    const shown=day.hourly.filter(row=>row.value!=null);
-    assert.equal(shown.length,hour+1);
-    assert.equal(sum(shown.map(row=>row.value)),day.total);
-    for (const source of [...shifted.view.activity,...shifted.view.tokens].filter(row=>Array.isArray(row.days))) {
-      const reading=new Date(source.checkedAt);
-      const original=data.view[shifted.view.activity.includes(source)?'activity':'tokens'].find(row=>row.host===source.host);
-      const index=source.days.findIndex(row=>row.date===reading.toISOString().slice(0,10));
-      assert.equal(index,0);
-      const hours=source.days[index].hours;
-      assert.equal(sum(hours),sum(original.days[index].hours));
-      assert.ok(hours[reading.getUTCHours()]>0);
-      assert.ok(hours.slice(reading.getUTCHours()+1).every(value=>value===0));
-    }
-  }
-});
-
-test('the demo keeps each reading on its newest day across UTC midnight',()=>{
-  const sum=hours=>hours.reduce((total,value)=>total+value,0);
-  const built=Date.parse('2026-02-25T12:00:00Z');
-  const sources=[{host:'Mac',snapshot:ownSnapshot('Mac',built)},{host:'Windows',snapshot:ownSnapshot('Windows',built-5*60000)}];
-  const data={demo:true,...combine(sources,{now:built,generatedBy:'Mac'})};
-  const rows=view=>[...view.activity,...view.tokens].filter(row=>Array.isArray(row.days) && typeof row.checkedAt==='string');
-  assert.ok(rows(data.view).some(row=>row.host==='Windows'));
-  for (const viewedAt of ['2026-03-04T00:00:00Z','2026-03-04T00:01:00Z','2026-03-04T00:06:00Z']) {
-    const shifted=shiftDemoClock(data,Date.parse(viewedAt));
-    for (const [index,source] of rows(shifted.view).entries()) {
-      const original=rows(data.view)[index];
-      const label=`${viewedAt} ${source.host}`;
-      const reading=new Date(source.checkedAt);
-      assert.equal(source.days[0].date,reading.toISOString().slice(0,10),label);
-      assert.deepEqual(source.days.map(day=>sum(day.hours)),original.days.map(day=>sum(day.hours)),label);
-      const hours=source.days[0].hours;
-      assert.ok(hours[reading.getUTCHours()]>0,label);
-      assert.ok(hours.slice(reading.getUTCHours()+1).every(value=>value===0),label);
-    }
-  }
+  assert.equal(snapshotNow(unmarked,real),real);
+  assert.equal(snapshotNow({...data,generatedAt:'unknown'},real),real,'a demo with no readable time falls back to the real clock');
+  assert.equal(snapshotNow(null,real),real);
 });
