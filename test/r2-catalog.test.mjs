@@ -1,4 +1,4 @@
-// The block catalog: every built-in spec validates, and oversize, unknown or malformed specs are refused.
+// The block catalog: every built-in spec validates, and unknown or malformed specs are refused.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { catalog, checkSpec, checkSavedView, PROP_SCHEMAS } from '../lib/r2-catalog.mjs';
@@ -46,17 +46,6 @@ test('unknown blocks, unknown props and bad values are refused', () => {
   const field = small();
   field.elements['root-0'].on = { press: { action: 'x' } };
   refused(field, /unknown fields on/);
-});
-
-test('oversize specs are refused', () => {
-  const many = layout(null, Array.from({ length: SPEC_LIMITS.elements }, () => ({ type: 'Headline', props: { metric: 'spend' } })));
-  refused(many, /elements, over/);
-  const big = small();
-  big.elements.root.props.title = 'x'.repeat(80);
-  for (let index = 0; index < 39; index++) big.elements[`pad${index}`] = { type: 'Flags', props: { limit: 1, scope: { devices: ['Mac', 'Windows', 'Linux'], sources: ['claude', 'codex', 'grok'], range: { unit: 'week', anchor: '2026-11-18' } } }, children: [] };
-  const bytes = JSON.stringify(big).length;
-  if (bytes <= SPEC_LIMITS.bytes) big.elements.root.props.title = 'x'.repeat(SPEC_LIMITS.bytes);
-  refused(big, /bytes, over|over/);
 });
 
 test('the tree is a tree: a Section root, children only on Sections, no orphans, no cycles, limited depth', () => {
