@@ -1,4 +1,4 @@
-// Server-side renders of the Limits, Tokens, Screen time, Drift and Settings views (round 2, lane d), from
+// Server-side renders of the Limits, Tokens, Screen time, Drift and Settings views (round 2), from
 // the fictional fixture's settings echo and ledger history and from view-models shaped as lib/view-r2.mjs
 // documents them. Unknown is never drawn as 0, limits show once with the computer they were read on, and
 // Settings has no control that changes anything.
@@ -319,7 +319,7 @@ test('every bar grows from the baseline with its height in proportion to its val
   near(plot[0][0].height, PLOT.height, 'the largest bar fills the plot');
   near(plot[1][0].height, plot[0][0].height / 2, 'half the value is half the height');
   assert.ok(markup.includes('<rect class="unk outline"'), 'the Unknown week is a dashed outline');
-  // Sean's case: the 5.14B week was a 30 px slab at the top of the plot. Here it reaches the full height.
+  // The 5.14B week was a 30 px slab at the top of the plot. Here it reaches the full height.
   assert.ok(plot[0][0].y === 0 && plot[0][0].height === PLOT.height);
 });
 

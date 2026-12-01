@@ -32,7 +32,6 @@ test('the forecast misses by less than the straight line it replaced, near and a
   assert.ok(forecast.reset.mae < line.reset.mae * 1.2);
 });
 
-// The last-hour line was the second forecast (scripts/quota-pace.mjs) until both were merged into lib/forecast.mjs.
 // Three hours ahead the two are even. From six hours on the last hour misses more, and by the reset it misses by
 // over half as much again, because a burst or a quiet hour is taken as the pace for the rest of the window.
 test('the forecast is as good as the last-hour line it absorbed near, and better from six hours on', () => {

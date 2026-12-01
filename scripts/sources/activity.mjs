@@ -20,7 +20,7 @@ export function toolCategory(name) {
 
 export const FILE_TOOLS=Object.freeze({Edit:'file_path',Write:'file_path',MultiEdit:'file_path',NotebookEdit:'notebook_path'});
 
-// ---- Retries: the longest run of failed calls to one tool with the same input. ----
+// Retries: the longest run of failed calls to one tool with the same input.
 const MAX_PENDING=200;
 export const retryState=()=>({pend:{},run:null,runs:[]});
 export function retryCall(state,id,name,input) {
@@ -42,7 +42,7 @@ export function retryResult(state,id,failed,at) {
 export const retryRuns=state=>[...state.runs,...(state.run && state.run[1]>=2?[[state.run[3],state.run[1],state.run[2]]]:[])]
   .map(([at,count,category])=>({at,count,category}));
 
-// ---- Shell commands that write. ----
+// Shell commands that write.
 const OPERATORS=new Set(['&&','||',';','|','&','\n','(',')']);
 // Splits one command line into words and operators. Quotes are honoured, $(...) and backticks stay as text.
 function words(line) {
@@ -161,7 +161,7 @@ export function patchFiles(text) {
   return [...body.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$/gm)].map(match=>(match[1] ?? match[2]).trim());
 }
 
-// ---- Folders to repositories. ----
+// Folders to repositories.
 // The repository a folder belongs to: the main checkout for a worktree (through the worktree's
 // commondir), else the folder that holds .git. Never the home folder or above, and never a folder
 // macOS guards with a privacy prompt. Folders that no longer exist walk up to one that does.

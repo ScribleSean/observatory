@@ -357,7 +357,6 @@ test('three engines with room share one sentence', () => {
     'Grok, Claude and Codex have room.');
 });
 
-// Review fixes.
 test('an engine whose saved windows are gone still reads Off a day after its last stored reading', () => {
   const view = { claudeLimits: { status: 'unavailable', windows: [] }, quota: { windows: [] },
     limitHistory: [{ host: 'Mac', points: [{ p: 'claude', w: 'seven_day', o: 'Mac', t: iso(now - 8 * 24 * HOUR), r: 40, x: iso(now - HOUR), d: 10080 }] }] };

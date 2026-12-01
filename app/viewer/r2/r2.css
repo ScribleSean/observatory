@@ -1,11 +1,8 @@
 @import './fonts.css';
-/* Round 2 look. Tokens first, then chrome, blocks and the two breakpoints (1100 and 640). */
+/* Tokens first, then chrome, blocks and the two breakpoints (1100 and 640). */
 :root{
-  /* surfaces */
   --bg:#161715;--panel:#1d1e1c;--raised:#282a27;--hover:#232522;
-  /* lines */
   --line:#2d2f2b;--line-soft:#252724;--line-strong:#40433c;
-  /* text */
   --text:#f1f0ea;--muted:#a6aa9f;--faint:#999d92;
   /* the keyboard focus ring: 3:1 or more on every surface */
   --focus:#a6aa9f;
@@ -14,11 +11,9 @@
   /* greys for data that is not spend */
   --g0:#dedcd5;--g1:#9da195;--g2:#6c7066;--g3:#454841;--track:#2a2c28;
   --shadow:0 18px 50px rgba(0,0,0,.45);
-  /* type */
   --font:"Geist",-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;
   --mono:"Geist Mono",ui-monospace,Menlo,monospace;
   --fs-micro:11px;--fs-small:12px;--fs-body:13px;--fs-answer:19px;--fs-num:22px;--fs-lead:32px;
-  /* space, radii, controls */
   --sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-5:20px;--sp-6:24px;
   --r-1:4px;--r-2:6px;--r-3:10px;
   --ctl:28px;--gap:12px;--pad:14px;--page:20px;--top-h:3rem;
@@ -58,7 +53,6 @@ button{background:none;border:0;cursor:pointer}
 .dot.stale{background:transparent;border:1.5px solid var(--faint)}
 .flagdot{width:6px;height:6px;border-radius:50%;background:var(--accent);flex:none;display:inline-block}
 
-/* top bar */
 .top{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px solid var(--line)}
 .top .wrap{display:flex;align-items:center;gap:var(--sp-2);min-height:var(--top-h)}
 .brand{display:flex;align-items:center;gap:var(--sp-2);font-weight:600;font-size:14px;letter-spacing:-.2px;margin-right:var(--sp-4);flex:none}
@@ -96,7 +90,6 @@ button{background:none;border:0;cursor:pointer}
 .tabs button:hover{color:var(--text)}
 .tabs button.on{background:var(--raised);color:var(--text)}
 
-/* scope bar */
 .scope{position:sticky;top:calc(var(--top-h) + 1px);z-index:19;background:var(--bg);border-bottom:1px solid var(--line)}
 .scope .wrap{display:flex;align-items:center;gap:var(--sp-2) var(--sp-3);min-height:44px;padding-top:var(--sp-2);padding-bottom:var(--sp-2);flex-wrap:wrap}
 .srcs{display:inline-flex;align-items:center;color:var(--muted);font-size:var(--fs-small);white-space:nowrap;height:var(--ctl);padding:0 4px}
@@ -125,7 +118,6 @@ button{background:none;border:0;cursor:pointer}
 .menu button u{width:12px;text-decoration:none;color:var(--text);flex:none}
 .menu hr{border:0;border-top:1px solid var(--line);margin:var(--sp-1) 0}
 
-/* grid and blocks */
 main{padding:var(--gap) 0 clamp(2rem,6vh,4rem)}
 .grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:var(--gap);grid-auto-flow:dense;align-items:stretch}
 .blk{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-3);min-width:0;position:relative;display:flex;flex-direction:column}
@@ -152,13 +144,11 @@ main{padding:var(--gap) 0 clamp(2rem,6vh,4rem)}
 .empty b{display:block;color:var(--text);font-weight:500;margin-bottom:2px}
 .sk{display:block;height:.625rem;border-radius:var(--r-1);background:var(--track)}
 
-/* answer */
 .answer{padding:var(--sp-4) var(--pad)}
 .answer .q{font-size:var(--fs-small);color:var(--faint);margin-bottom:var(--sp-1);display:flex;gap:var(--sp-2)}
 .answer .a{font-size:var(--fs-answer);letter-spacing:-.3px;font-weight:500;line-height:1.35;max-width:70ch}
 .answer .a span{color:var(--muted);font-weight:400}
 
-/* number strip */
 .strip{display:grid;grid-template-columns:1.3fr repeat(var(--n,5),minmax(0,1fr));overflow:hidden;border-radius:var(--r-3)}
 .strip{grid-auto-rows:auto}
 .kpi{padding:var(--pad) var(--pad) var(--sp-3);text-align:left;display:grid;grid-template-rows:subgrid;grid-row:span 3;row-gap:2px;align-items:baseline;min-width:0;box-shadow:-1px 0 0 var(--line-soft),0 -1px 0 var(--line-soft)}
@@ -175,7 +165,6 @@ button.kpi:hover{background:var(--hover)}
 .drawer .dh{display:flex;gap:var(--sp-2);align-items:center;margin-bottom:var(--sp-2);flex-wrap:wrap}
 .drawer .dh b{font-weight:600}
 
-/* bar list */
 .bl{display:grid;grid-template-columns:minmax(5.5rem,1.2fr) minmax(3.75rem,2fr) auto auto;gap:7px 10px;align-items:center}
 .bl .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
 .bl .bar{height:4px;border-radius:2px;background:var(--track);overflow:hidden}
@@ -185,7 +174,6 @@ button.kpi:hover{background:var(--hover)}
 .bl .p{text-align:right;color:var(--faint);font-size:var(--fs-small);white-space:nowrap;min-width:2.6em}
 .bl .t.t1{color:var(--text)}
 
-/* column charts */
 /* A chart (BarChart in views/parts.tsx) is one grid: a column of scale values as wide as the widest value, then the
    plots. Every band, the labels under the last and the scale values share those two columns, so plots line up edge to
    edge, values are right-aligned against the plot and each label is centred under its column. */
@@ -212,7 +200,7 @@ button.kpi:hover{background:var(--hover)}
 .plot path.grey{--bar:var(--g1)}.plot path.mac{--bar:var(--accent)}.plot path.pc{--bar:var(--accent-2)}.plot path.ubuntu{--bar:var(--accent-3)}
 .plot path.land{--bar:var(--g0)}.plot path.churn{--bar:var(--g3)}
 .plot path.bar{fill:var(--bar)}
-/* the column under the pointer or focus, as the old bars brightened */
+/* the column under the pointer or focus */
 .plot g.on path.bar{fill:color-mix(in srgb,var(--bar) 88%,#fff)}
 .plot rect.unk.outline{fill:none;stroke:var(--faint);stroke-dasharray:3 3;vector-effect:non-scaling-stroke}
 .plot .hits{position:absolute;inset:0;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
@@ -234,7 +222,6 @@ button.kpi:hover{background:var(--hover)}
 .lg i.unkkey{background:none;border:1px dashed var(--faint)}
 .read{display:flex;justify-content:space-between;align-items:baseline;gap:var(--sp-1) var(--sp-3);flex-wrap:wrap;font-size:var(--fs-small);color:var(--faint);margin-top:var(--sp-2);min-height:1lh;text-wrap:pretty}
 
-/* limits */
 .lim{padding:var(--sp-3) var(--pad);border-top:1px solid var(--line-soft)}
 .bh+.lim{border-top:0;padding-top:var(--sp-2)}
 .lim .h{display:flex;justify-content:space-between;gap:var(--sp-2);align-items:baseline}
@@ -250,7 +237,6 @@ button.kpi:hover{background:var(--hover)}
 .lim .f{font-size:var(--fs-small);color:var(--faint);display:flex;justify-content:space-between;gap:var(--sp-2);flex-wrap:wrap}
 /* The requests plot and the weekly line chart are styled in views/more.css, with the views that draw them. */
 
-/* table */
 .tw{overflow-x:auto;container-type:inline-size}
 table{width:100%;border-collapse:collapse}
 th{font-size:var(--fs-small);font-weight:400;color:var(--faint);text-align:left;padding:var(--sp-2) 8px;border-bottom:1px solid var(--line);white-space:nowrap}
@@ -286,7 +272,6 @@ button.nm{color:inherit}
 .shr{display:inline-flex;align-items:center;gap:6px;justify-content:flex-end;color:var(--faint);font-size:var(--fs-small)}
 .shr i{display:block;height:4px;border-radius:2px;background:var(--accent);min-width:1px}
 
-/* small lists: running, needs you, settings rows */
 .li{display:flex;gap:var(--sp-2);align-items:baseline;padding:7px var(--pad);border-top:1px solid var(--line-soft);width:100%;text-align:left;min-width:0}
 .bh+.li{border-top:0}
 button.li:hover{background:var(--hover)}
@@ -309,7 +294,6 @@ button.li:hover{background:var(--hover)}
 .heat{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:2px}
 .heat i{display:block;height:14px;border-radius:2px;background:var(--track)}
 
-/* side panel */
 .scrim{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:40;opacity:0;pointer-events:none;transition:opacity .15s}
 .scrim.on{opacity:1;pointer-events:auto}
 .panel{position:fixed;top:0;right:0;bottom:0;width:min(30rem,100vw);background:var(--panel);border-left:1px solid var(--line-strong);z-index:41;transform:translateX(102%);transition:transform .18s ease;overflow-y:auto;box-shadow:var(--shadow)}
@@ -359,7 +343,6 @@ dialog.panel{display:block;inset:0 0 0 auto;margin:0;padding:0;height:auto;max-h
   .pk{grid-template-columns:repeat(2,minmax(0,1fr))}
   .srow{grid-template-columns:1fr auto}.srow .what{grid-column:1/-1;grid-row:2}
 }
-/* additions the mockup did not need */
 .r2{min-height:100vh}
 a{color:inherit;text-decoration:none}
 :focus-visible{outline:2px solid var(--focus);outline-offset:1px}

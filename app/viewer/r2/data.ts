@@ -33,8 +33,6 @@ export function hasHistory(snapshot: Snapshot | null): boolean {
   return Array.isArray(view?.ledgerHistory) && view.ledgerHistory.length > 0;
 }
 
-// ---------- what every block shares ----------
-
 export type Ui = {
   snapshot: Snapshot;
   scope: Scope;
@@ -56,8 +54,6 @@ export function useR2(): Ui {
 }
 export const SpecContext = createContext<Spec | null>(null);
 export const StripContext = createContext(false);
-
-// ---------- wording and formats ----------
 
 export const UNKNOWN = 'Unknown';
 export const METRIC_LABELS: Record<MetricId, string> = {

@@ -90,7 +90,7 @@ export function cleanActivity(raw, host) {
   };
 }
 
-// ---- Ledger (lib/ledger-shape.mjs). A row from another computer is untrusted, so it is rebuilt field
+// Ledger (lib/ledger-shape.mjs). A row from another computer is untrusted, so it is rebuilt field
 // by field. Repository names must be folder names, never paths. Titles stay only while the
 // `sessions.titles` setting is on. Off, each becomes a short hash so sessions still tell apart. The
 // hash is keyed with a random secret kept in this install's private data folder (titleSalt), so a
