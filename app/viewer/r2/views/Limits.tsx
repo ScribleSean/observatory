@@ -71,6 +71,15 @@ export function burnEnd(window: LimitWindowVM, now: number): { at: number | null
   return { at: Number.isFinite(read) && read <= now ? read : null, used, tag: window.asOf };
 }
 
+/**
+ * The projected line, in chart units (x 0 to 1000 across the window, y 0 at 100% used). With a run-out before the
+ * reset it climbs to 100% at the run-out the headline names and stays there, else it runs straight to the reset.
+ */
+export function projectedPath(fromX: number, fromY: number, runoutX: number | null, resetY: number) {
+  const start = `M${fromX.toFixed(0)},${fromY.toFixed(1)}`;
+  return runoutX === null ? `${start} L1000,${resetY.toFixed(1)}` : `${start} L${runoutX.toFixed(0)},0.0 L1000,0.0`;
+}
+
 function Burn({ window, readings, now, timeZone }: { window: LimitWindowVM; readings: Reading[]; now: number; timeZone: string }) {
   const state = windowNow(window, now);
   if (state.reset === null || state.length === null) return <Empty title={UNKNOWN} line="The weekly window has no reset time yet." />;
@@ -101,7 +110,7 @@ function Burn({ window, readings, now, timeZone }: { window: LimitWindowVM; read
         <line x1="0" y1="100" x2="1000" y2="100" stroke="var(--line)" vectorEffect="non-scaling-stroke" />
         <line x1="0" y1="100" x2="1000" y2="0" stroke="var(--line-strong)" vectorEffect="non-scaling-stroke" />
         <path d={`${path} L${nowX.toFixed(0)},100 L${x(points[0].at).toFixed(0)},100 Z`} fill="var(--track)" opacity=".55" />
-        {state.projected !== null && <path d={`M${nowX.toFixed(0)},${y(last.used).toFixed(1)} L1000,${y(state.projected).toFixed(1)}`} fill="none" stroke="var(--g2)" strokeWidth="1.5" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />}
+        {state.projected !== null && <path d={projectedPath(nowX, y(last.used), state.runoutAt === null || state.runoutAt >= state.reset ? null : x(Math.max(state.runoutAt, last.at)), y(state.projected))} fill="none" stroke="var(--g2)" strokeWidth="1.5" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />}
         <path d={path} fill="none" stroke="var(--text)" strokeWidth="2" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
       </svg>
       <span className="y" style={{ top: 0 }}>100%</span><span className="y" style={{ top: '50%' }}>50%</span><span className="y" style={{ top: '100%' }}>0</span>

@@ -2,7 +2,7 @@
 // json-render spec over the block catalog, and every block reads its numbers through data.ts.
 // The dashboard only reads: it fetches two local JSON files and never writes.
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { shiftDemoClock } from '../../../lib/demo-clock.mjs';
+import { snapshotNow } from '../../../lib/demo-clock.mjs';
 import { R2Context, buildFrame, defaultScope, hasHistory, scopeFromSearch, scopeToSearch, type MetricId, type SavedView, type Scope, type Snapshot, type Ui, type ViewId } from './data';
 import { Nav, VIEWS, viewFromHash } from './Nav';
 import { ScopeBar } from './ScopeBar';
@@ -30,7 +30,7 @@ async function fetchJson(file: string): Promise<unknown> {
   try {
     const response = await fetch(`./local/${file}`, { cache: 'no-store', signal: AbortSignal.timeout(10000) });
     const body: unknown = response.ok ? await response.json() : null;
-    return body && typeof body === 'object' ? shiftDemoClock(body as { demo?: boolean; generatedAt?: string }) : null;
+    return body && typeof body === 'object' ? body : null;
   } catch { return null; }
 }
 
@@ -203,7 +203,8 @@ export default function R2App() {
   const load = useCallback(async () => {
     // Saved views are optional: the route answers an empty list until a view has been composed.
     const [combined, views] = await Promise.all([fetchJson('combined.json'), fetchJson('views.json')]);
-    setSnapshot(combined as Snapshot | null); setSaved(savedViewsFrom(views)); setNow(Date.now()); setLoaded(true);
+    // The web demo is read at the moment its fictional snapshot was made (lib/demo-clock.mjs). Real data reads at the real clock.
+    setSnapshot(combined as Snapshot | null); setSaved(savedViewsFrom(views)); setNow(snapshotNow(combined as { demo?: boolean; generatedAt?: string } | null)); setLoaded(true);
   }, []);
 
   useEffect(() => {

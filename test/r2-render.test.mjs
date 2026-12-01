@@ -343,7 +343,7 @@ test('Limits now on the Overview leads with the stored forecast, then Claude wee
   const html=clean(render({}));
   const block=html.slice(html.indexOf('aria-label="Limits now"'));
   const shown=text(block.slice(0,block.indexOf('</section>')));
-  assert.ok(block.includes(`<p class="sayline">${combined.glance.forecast.engines.find(engine=>engine.engine==='claude').headline}</p>`),'the lead is the stored forecast sentence');
+  assert.ok(block.replaceAll('\u00a0',' ').includes(`<p class="sayline">${combined.glance.forecast.engines.find(engine=>engine.engine==='claude').headline}</p>`),'the lead is the stored forecast sentence');
   const at=word=>shown.indexOf(word);
   for(const word of ['Claude Code weekly','Claude Code 5 hour','Grok requests'])assert.ok(at(word)>=0,word);
   assert.ok(at('Claude Code weekly')<at('Claude Code 5 hour') && at('Claude Code 5 hour')<at('Grok requests'));

@@ -121,6 +121,27 @@ test('Limits shows the weekly limit once, with the computer it was read on, and 
   assert.ok(Math.abs(known.reduce((sum, device) => sum + device.points, 0) - 60) < 1e-6 || byDevice.some(device => device.points === null), 'points add up to the percent used');
 });
 
+test('a weekly limit forecast to run out reaches 100% on the chart at the run-out the headline names, not at the reset', () => {
+  // The stored forecast: 60% used, runs out in about 26 hours, two days before the reset.
+  const earliestAt = new Date(NOW + 26 * HOUR).toISOString(), runoutAt = new Date(NOW + 27 * HOUR).toISOString();
+  const forecast = { status: 'runs-out', ratePerHour: 1.5, leftAtReset: 0, earliestAt, latestAt: new Date(NOW + 30 * HOUR).toISOString(), runoutAt };
+  const vm = limitsVM({ remaining: 40, resetsAt: new Date(weekReset).toISOString(), readOn: 'Studio', checkedAt: new Date(NOW).toISOString(), state: 'ok',
+    forecast, forecastText: 'Claude may run out Thu 11 AM–2 PM', forecastResets: 'Resets Fri 7 PM' });
+  vm.headline = 'Claude may run out Thu 11 AM–2 PM';
+  const readings = Array.from({ length: 12 }, (_, index) => ({ at: weekReset - 168 * HOUR + index * 8 * HOUR, used: index * 5 }));
+  const markup = clean(html(createElement(LimitsBody, { vm, grok, readings, byDevice: [], now: NOW, timeZone: TZ })), 'Limits');
+  const x = at => (1000 * (at - (weekReset - 168 * HOUR)) / (168 * HOUR)).toFixed(0);
+  const projected = /<path d="(M[^"]+)" fill="none" stroke="var\(--g2\)"/.exec(markup)?.[1];
+  assert.equal(projected, `M${x(NOW)},40.0 L${x(Date.parse(earliestAt))},0.0 L1000,0.0`, 'the line climbs to 100% at the start of the stated range, then stays there to the reset');
+  assert.ok(markup.replace(/\u00a0/g, ' ').includes('Claude may run out Thu 11 AM–2 PM'), 'the headline is the stored forecast');
+  assert.ok(markup.includes('100%</b> <span class="fa">at the reset'), 'and at the reset the limit is spent');
+  // A window that lasts keeps its straight line to the stored share at the reset.
+  const lasts = limitsVM({ remaining: 40, resetsAt: new Date(weekReset).toISOString(), readOn: 'Studio', checkedAt: new Date(NOW).toISOString(), state: 'ok',
+    forecast: { status: 'room', ratePerHour: 0.5, leftAtReset: 11, runoutAt: null, earliestAt: null }, forecastText: 'Claude has room', forecastResets: 'Resets Fri 7 PM' });
+  const straight = /<path d="(M[^"]+)" fill="none" stroke="var\(--g2\)"/.exec(html(createElement(LimitsBody, { vm: lasts, grok, readings, byDevice: [], now: NOW, timeZone: TZ })))?.[1];
+  assert.equal(straight, `M${x(NOW)},40.0 L1000,11.0`);
+});
+
 test('a computer turned off is left out of the points by device, and one whose history was not read is Unknown, never 0', () => {
   const vm = limitsVM({ remaining: 40, resetsAt: new Date(weekReset).toISOString(), readOn: 'Studio', checkedAt: new Date(NOW).toISOString(), state: 'ok' });
   const window = vm.engines[0].windows[0];

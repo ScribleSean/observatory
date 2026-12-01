@@ -5,10 +5,11 @@ import {mkdtemp,mkdir,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {createLocalServer} from '../serve-local.mjs';
-import {sampleR2Combined} from '../lib/sample-r2.mjs';
+import {DEMO_NOW,sampleR2Combined} from '../lib/sample-r2.mjs';
 import {saveView} from '../lib/saved-views.mjs';
 
-const now=Date.now();
+// One fixed time, so every build has the same data and the same forecast. The dashboard reads it at that time.
+const now=DEMO_NOW;
 const combined=sampleR2Combined(now);
 if(process.env.PREVIEW_OUT) {
   await writeFile(process.env.PREVIEW_OUT,JSON.stringify(combined));

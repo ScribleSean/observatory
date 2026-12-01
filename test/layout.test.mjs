@@ -33,7 +33,7 @@ const BROKEN_KINDS = ['labels', 'plot', 'scale', 'numbers', 'key', 'card'];
 // The fixture's forecast follows its clock, and for a few minutes a day it is a range across two days, the longest
 // it gets ("Claude may run out Fri 11 PM to Sat 12 AM" at this instant). The views are measured once more at this
 // instant, so the longest forecast is checked on every run and not only when the clock happens to land there.
-const LONGEST_FORECAST_AT = Date.parse('2026-11-27T19:32:00Z');
+const LONGEST_FORECAST_AT = Date.parse('2026-11-26T03:42:00Z');
 const LONGEST_FORECAST = /may run out \w{3}\s\d{1,2}\s[AP]M to \w{3}\s/;
 
 /** The built dashboard served with the fictional fixture, once for both engines. */
@@ -45,13 +45,14 @@ function serve() {
     const assets = path.join(work, 'dashboard');
     await build({ configFile: path.join(root, 'vite.config.mts'), logLevel: 'silent', build: { outDir: assets, emptyOutDir: true } });
     const { createLocalServer } = await import('../serve-local.mjs');
-    const { sampleR2Combined } = await import('../lib/sample-r2.mjs');
+    const { DEMO_NOW, sampleR2Combined } = await import('../lib/sample-r2.mjs');
     const dataFolder = path.join(work, 'data');
     await mkdir(path.join(dataFolder, 'public', 'local'), { recursive: true });
-    await writeFile(path.join(dataFolder, 'public', 'local', 'combined.json'), JSON.stringify(sampleR2Combined(Date.now())));
+    await writeFile(path.join(dataFolder, 'public', 'local', 'combined.json'), JSON.stringify(sampleR2Combined(DEMO_NOW)));
     const server = createLocalServer({ assets, dataFolder });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    const fixture = now => writeFile(path.join(dataFolder, 'public', 'local', 'combined.json'), JSON.stringify(sampleR2Combined(now)));
+    // The fixture's own time, as the demo is built: the weekday decides which empty cards are drawn.
+    const fixture = (now = DEMO_NOW) => writeFile(path.join(dataFolder, 'public', 'local', 'combined.json'), JSON.stringify(sampleR2Combined(now)));
     return { work, server, fixture, base: `http://127.0.0.1:${server.address().port}/` };
   })();
   return served;
@@ -109,7 +110,7 @@ test('in Chromium every view is in line at every width, range and theme', { skip
       }
     }
   } finally {
-    await fixture(Date.now());
+    await fixture();
   }
   judge('Chromium, longest forecast', longest, { cards: VIEWS.length * 2 });
 });

@@ -1,11 +1,12 @@
 // One engine's limit windows as meter rows: used, a tick at the share of the window gone, the projection
 // at the reset and the computer the reading came from. An account limit is never summed across computers.
 import type { LimitWindowVM, LimitsVM } from '../../../../lib/view-r2.mjs';
+import { claimedRunout } from '../../../../lib/forecast.mjs';
 import { UNKNOWN, clock, dayClock, wholeTimes } from '../views/parts';
 import '../views/more.css';
 
 export type Engine = LimitsVM['engines'][number];
-type Forecast = { status?: string; leftAtReset?: number | null } | null;
+type Forecast = { status?: string; leftAtReset?: number | null; runoutAt?: string | null; earliestAt?: string | null } | null;
 
 const MINUTE = 60000;
 /** The window's length in minutes, from its label: "weekly", "5 hour", "30 day". */
@@ -29,7 +30,9 @@ export function windowNow(window: LimitWindowVM, now: number) {
   const forecast = window.forecast as Forecast;
   const projected = used === null || !forecast ? null : forecast.status === 'out' || forecast.status === 'runs-out' ? 100
     : typeof forecast.leftAtReset === 'number' ? Math.max(0, Math.min(100, 100 - forecast.leftAtReset)) : null;
-  return { used, gone, length, reset: Number.isFinite(reset) ? reset : null, projected, runsOut: forecast?.status === 'runs-out' || forecast?.status === 'out' };
+  // When the stored forecast says the limit runs out, the time its headline names, so a chart reaches 100% there.
+  const runoutAt = used === null || !forecast ? null : claimedRunout(forecast);
+  return { used, gone, length, reset: Number.isFinite(reset) ? reset : null, projected, runoutAt, runsOut: forecast?.status === 'runs-out' || forecast?.status === 'out' };
 }
 
 const pct = (value: number) => `${Math.round(value)}%`;
