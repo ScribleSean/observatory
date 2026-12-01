@@ -1,4 +1,4 @@
-// Lane d's part of the dashboard: the Limits, Tokens, Screen time, Drift and Settings views, and the
+// The Limits, Tokens, Screen time, Drift and Settings views, and the
 // LimitMeter and GrokRequests blocks of the catalog (the Overview's "Limits now" is a LimitMeter).
 import { lazy, Suspense } from 'react';
 import type { ComponentRenderProps } from '@json-render/react';

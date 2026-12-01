@@ -3,7 +3,7 @@
 // At each past half hour the forecast sees only the readings the dashboard would have had by then, and is
 // scored on the share left 3, 6, 12 and 24 hours later and at the last reading before the reset.
 // Compared: no spend at all, a straight line over the last day (the method before this one), a straight line over
-// the last hour (the retired scripts/quota-pace.mjs), the average pace since the window opened, and the forecast in
+// the last hour, the average pace since the window opened, and the forecast in
 // lib/forecast.mjs with its stated range.
 // The early part of each window is scored apart: what the pace alone would have claimed there, by share of the window
 // elapsed, against what happened. That is the evidence for the gate in lib/forecast.mjs (tooEarly).

@@ -79,7 +79,7 @@ An engine is usable when its `status` is `ok` and `effectiveHeadroom` is above 0
 
 ## Job cap
 
-`cap` says how many jobs each engine may run at once. Claude counts sessions and subagents; Codex counts `codex-job` runs.
+`cap` says how many jobs each engine may run at once. Claude counts sessions and subagents. Codex counts `codex-job` runs.
 
 | Engine state | Slots |
 | --- | --- |

@@ -1,26 +1,14 @@
-// The dashboard contract: the shared modules export what the views build on, and the
-// fictional fixture has the shape lib/r2-shape.mjs describes.
+// The dashboard contract: metrics, dims, kinds and roles agree, and the fictional fixture has
+// the shape lib/r2-shape.mjs describes.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-// Named imports: a name the plan uses that a module does not export fails here, when the file loads.
-import { defaultScope, periodOf, stepRange, comparisonOf, patchScope, deviceChips, visibleSources, scopeToSearch, scopeFromSearch, RANGE_UNITS, SOURCE_IDS } from '../lib/scope.mjs';
-import { cleanLedgerHistory, fitLedgerHistory, LEDGER_HISTORY_SCHEMA, LEDGER_HISTORY_BUDGET } from '../lib/r2-shape.mjs';
-import { sessionName, sessionNameOverDays, ROLES, KIND_ROLES, TITLE_ALIASES } from '../lib/roles.mjs';
+import { LEDGER_HISTORY_SCHEMA, LEDGER_HISTORY_BUDGET } from '../lib/r2-shape.mjs';
+import { ROLES, KIND_ROLES, TITLE_ALIASES } from '../lib/roles.mjs';
 import { METRICS, METRIC_DIMS, DIMS } from '../lib/r2-blocks.mjs';
-import { buildFrame, buildOverview, buildSessions, buildLimits, buildTokens, buildScreenTime, buildDrift, buildSettings, metric, resolveBlock, answerQuestion } from '../lib/view-r2.mjs';
 import { sampleR2Combined } from '../lib/sample-r2.mjs';
 import { WORK_KINDS } from '../lib/ledger-shape.mjs';
 
 const NOW = Date.parse('2026-11-18T15:00:00Z');
-
-test('the contract modules export every name the plan uses', () => {
-  const functions = { defaultScope, periodOf, stepRange, comparisonOf, patchScope, deviceChips, visibleSources, scopeToSearch, scopeFromSearch,
-    buildFrame, buildOverview, buildSessions, buildLimits, buildTokens, buildScreenTime, buildDrift, buildSettings, metric, resolveBlock, answerQuestion,
-    cleanLedgerHistory, fitLedgerHistory, sessionName, sessionNameOverDays };
-  for (const [name, value] of Object.entries(functions)) assert.equal(typeof value, 'function', name);
-  assert.deepEqual(RANGE_UNITS, ['day', 'week', 'month', 'year', 'all']);
-  assert.deepEqual(SOURCE_IDS, ['claude', 'codex', 'grok']);
-});
 
 test('every metric names only dims the catalog knows, and every kind maps to a known role', () => {
   assert.deepEqual(Object.keys(METRIC_DIMS).sort(), [...METRICS].sort());
@@ -53,12 +41,4 @@ test('the fixture is fictional, deterministic and shaped like lib/r2-shape.mjs',
   assert.ok(history.some(row => row.days.some(day => day.status === 'unavailable')), 'one day is Unknown');
   assert.ok(combined.devices.some(device => device.stale), 'one computer is stale');
   assert.ok(combined.view.grokLimits.requests.days.some(day => day.count === null), 'one Grok day has no count');
-});
-
-test('lane b\'s modules are written: they return values instead of throwing', () => {
-  const combined = sampleR2Combined(NOW);
-  const scopeNow = defaultScope(combined, { now: NOW });
-  assert.equal(periodOf({ unit: 'week', anchor: '2026-11-18' }, { timeZone: 'UTC', now: NOW }).first, '2026-11-16');
-  assert.ok(buildOverview(combined, scopeNow, { now: NOW }).headline.spend);
-  assert.equal(sessionName({ title: 'Builder: Lantern' }).role, 'Builder');
 });

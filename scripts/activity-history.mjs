@@ -59,7 +59,6 @@ export function retainActivityHistory(previous,current,collectedAt,maxDates=Infi
 }
 
 
-// ---------------------------------------------------------------------------------------------------
 // My apps over the whole history. Each read labels the days it covers with the rules of the moment. The history
 // row remembers which rules (myAppsKey) labeled the days from myAppsFrom on, and each run labels one more chunk of
 // older days from ActivityWatch until its first recorded day (myAppsFirst), so the whole history is labeled the

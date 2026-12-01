@@ -1,6 +1,5 @@
 // Small pieces the Limits, Tokens, Screen time, Drift and Settings views share: a block frame, a strip of
-// numbers, a bar list, grey columns and the empty and Unknown states. Class names follow the design spec
-// (SPEC-UI.md), so the tokens and base rules in r2.css style them.
+// numbers, a bar list, grey columns and the empty and Unknown states.
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { Num, Part } from '../../../../lib/view-r2.mjs';
 import { chartBuckets, type Bucket } from '../../../../lib/scope.mjs';

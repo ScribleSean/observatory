@@ -40,7 +40,7 @@ Labels are applied when screen time is read. The last 7 days are labeled on ever
 
 ### Hidden titles
 
-ActivityWatch's window watcher can keep no titles at all: with `exclude_title = true` in its `aw-watcher-window.toml`, every window's title is recorded as `excluded`. Title rules then match nothing, and only `app` rules label time. Observatory counts that time apart: **Browser time** says when most of the unmatched time had no title, and the self-check reads `hidden` instead of `unmatched` when most of it did. Turning `exclude_title` off keeps titles from then on; it does not bring back the earlier ones.
+ActivityWatch's window watcher can keep no titles at all: with `exclude_title = true` in its `aw-watcher-window.toml`, every window's title is recorded as `excluded`. Title rules then match nothing, and only `app` rules label time. Observatory counts that time apart: **Browser time** says when most of the unmatched time had no title, and the self-check reads `hidden` instead of `unmatched` when most of it did. Turning `exclude_title` off keeps titles from then on. It does not bring back the earlier ones.
 
 ## A URL watcher (optional)
 

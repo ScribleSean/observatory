@@ -1,7 +1,6 @@
 /* Rules only the Limits, Tokens, Screen time, Drift and Settings views use. Tokens, the grid, blocks,
    strips, bar lists and columns come from r2.css. */
 
-/* limit rows and meters */
 .lim{padding:var(--sp-3) var(--pad);border-top:1px solid var(--line-soft)}
 .bh+.lim{border-top:0;padding-top:var(--sp-2)}
 .lim .h{display:flex;justify-content:space-between;gap:var(--sp-2);align-items:baseline}
@@ -17,12 +16,10 @@
 .lim .f{font-size:var(--fs-small);color:var(--faint);display:flex;justify-content:space-between;gap:var(--sp-2);flex-wrap:wrap}
 .blk>.lim:last-child{padding-bottom:var(--sp-3)}
 
-/* requests per day */
 .plot.spark{height:clamp(24px,7cqi,40px);margin:var(--sp-2) 0 6px}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:6px var(--sp-4)}
 .kv span:nth-child(odd){color:var(--faint)}
 
-/* will the week last */
 .burn{position:relative;height:clamp(140px,22cqi,240px);margin:var(--sp-2) 0 26px 2.6em}
 .burn svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 /* Scale values end on one edge beside the plot, like a bar chart's. */
@@ -39,7 +36,6 @@ td .flagged{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 td .sub{font-size:var(--fs-small);color:var(--faint);white-space:normal}
 
 
-/* settings rows */
 .srow{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,6fr) minmax(0,2fr);gap:6px var(--sp-4);padding:10px var(--pad);border-top:1px solid var(--line-soft);align-items:first baseline}
 .bh+.srow{border-top:0}
 .srow b{font-weight:500}
@@ -77,7 +73,7 @@ td .sub{font-size:var(--fs-small);color:var(--faint);white-space:normal}
 .more .kv{align-items:first baseline}
 .more .kv span{min-width:0;overflow-wrap:anywhere}
 
-/* Layout (SPEC-UI.md, Changes Nov 18, items 4 to 6): spans on these views' own grids, no row spans.
+/* Layout: spans on these views' own grids, no row spans.
    A span 8 block sits beside a side column of span 4 blocks that share its height. Span 4 blocks that
    close a view share one tail row. At 1100 and below the grid becomes a wrapping row. */
 .grid.more>.s12{grid-column:span 12}.grid.more>.s8{grid-column:span 8}.grid.more>.s6{grid-column:span 6}.grid.more>.s4{grid-column:span 4}
