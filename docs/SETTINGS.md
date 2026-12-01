@@ -14,6 +14,7 @@ A source is read only while it is `true` under `sources`.
 | `codex` | Codex tokens, settings and sessions from `~/.codex` |
 | `screenTime` | ActivityWatch on 127.0.0.1 |
 | `grokLimits` | Grok, from the files under `grok` (see below) |
+| `sessions` | Live Claude Code and Codex sessions, from process names, working folders and git facts. A session with a live process counts as running. Not available on Windows |
 | `wsl` | On a Windows PC, the Claude Code and Codex logs inside WSL, counted toward that PC. See [Several computers](SEVERAL-COMPUTERS.md#wsl-on-the-pc) |
 
 ## Other options
@@ -67,6 +68,7 @@ After every run the hub checks what it read. A metric that reads Unknown or late
 ```
 
 - `lock` is optional: a program that prints `free` for `<lock> status` when no one holds it, and runs `<lock> run <owner> -- <command>` with the lock held. When it is not free, the ticket waits for the next run. A lock ending in `.js`, `.mjs` or `.cjs` runs with Node.
+- `engine` is optional: the text for the table's Engine column, `agent` by default.
 - `commit` commits only that file with git.
 - A ticket is filed once per computer and metric, and again only if the queue no longer has it open and the problem is still there a day later. Filing stops after two minutes per run.
 
