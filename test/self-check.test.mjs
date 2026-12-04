@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {writeFile,readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {findProblems} from '../lib/self-check.mjs';
-import {runSelfCheck,ticketFor,fileTicket,machineName,PERSIST_MS,REFILE_MS} from '../scripts/self-check.mjs';
+import {runSelfCheck,ticketFor,fileTicket,machineName,PERSIST_MS,REFILE_MS,MAX_GAP_MS} from '../scripts/self-check.mjs';
 import {withTicket,marker} from '../scripts/queue-ticket.mjs';
 import {withFolder,testConfig} from './helpers.mjs';
 
@@ -82,12 +82,15 @@ test('a lasting problem files one ticket through the lock, and the same problem 
   const broken=combined({devices:[mac],view:{modelDrift:[{host:'Mac',status:'unavailable'}]}});
   const first=await runSelfCheck(config,broken,{now:NOW});
   assert.deepEqual([first.problems,first.filed],[['Mac/modelDrift'],[]],'a new problem waits before it is filed');
+  await runSelfCheck(config,broken,{now:NOW+PERSIST_MS/2});
   const later=await runSelfCheck(config,broken,{now:NOW+PERSIST_MS});
   assert.deepEqual(later.filed,[{key:'Mac/modelDrift',result:'filed',row:2}]);
   const text=await readFile(queue,'utf8');
   assert.match(text,/^\| 2 \| Observatory self-check: Model drift .* on Test Mac reads unavailable since the 2026-11-26 17:55 UTC read\..* \| Runner \| .* \| ready \|$/m);
   assert.deepEqual((await runSelfCheck(config,broken,{now:NOW+PERSIST_MS+60000})).filed,[],'filed once');
   // A day later the row is still open in the queue, so it is not added again.
+  // The hub was checked through the day, so the problem is still the one seen before.
+  for(let at=NOW+PERSIST_MS+MAX_GAP_MS;at<NOW+PERSIST_MS+REFILE_MS;at+=MAX_GAP_MS)await runSelfCheck(config,broken,{now:at,budget:0});
   const dayLater=await runSelfCheck(config,broken,{now:NOW+PERSIST_MS+REFILE_MS});
   assert.deepEqual(dayLater.filed,[{key:'Mac/modelDrift',result:'open',row:2}]);
   assert.equal((await readFile(queue,'utf8')).match(/observatory-check/g).length,1);
@@ -108,9 +111,26 @@ test('a held lock files nothing this tick, and with no tickets setting problems 
   const broken=combined({devices:[mac],view:{modelDrift:[{host:'Mac',status:'unavailable'}]}});
   const config=testConfig(folder,{role:'hub'});
   await runSelfCheck(config,broken,{now:NOW,file:async()=>{called++;return {result:'filed'};}});
+  await runSelfCheck(config,broken,{now:NOW+PERSIST_MS/2,file:async()=>{called++;return {result:'filed'};}});
   const result=await runSelfCheck(config,broken,{now:NOW+PERSIST_MS,file:async()=>{called++;return {result:'filed'};}});
   assert.equal(called,0);
   assert.deepEqual(result.problems,['Mac/modelDrift']);
   const state=JSON.parse(await readFile(path.join(folder,'private-self-check','state.json'),'utf8'));
   assert.equal(state.problems['Mac/modelDrift'].firstSeen,new Date(NOW).toISOString());
+}));
+
+test('a problem seen before the computer was off and again right after it starts waits again',()=>withFolder(async folder=>{
+  const config={...testConfig(folder,{role:'hub'}),selfCheck:{tickets:{file:path.join(folder,'QUEUE.md'),engine:'Runner'}}};
+  const filed=[];
+  const file=async(tickets,ticket)=>{filed.push(ticket.key);return {result:'filed',row:1};};
+  const broken=combined({devices:[mac],view:{activity:[{host:'Mac',status:'unavailable'}],activityHistory:[{host:'Mac',status:'ok'}],config:[echo('Mac',{screenTime:true})]}});
+  // One failed read just before a shutdown, then the first read after the next start, hours later.
+  await runSelfCheck(config,broken,{now:NOW,file});
+  const restarted=await runSelfCheck(config,broken,{now:NOW+150*60000,file});
+  assert.deepEqual([restarted.problems,restarted.filed],[['Mac/activity'],[]],'the hours it was off do not count');
+  // Still there through half an hour of checks: now it lasted.
+  for(let at=NOW+155*60000;at<NOW+150*60000+PERSIST_MS;at+=5*60000)await runSelfCheck(config,broken,{now:at,file});
+  assert.deepEqual(filed,[]);
+  const lasting=await runSelfCheck(config,broken,{now:NOW+150*60000+PERSIST_MS,file});
+  assert.deepEqual(lasting.filed,[{key:'Mac/activity',result:'filed',row:1}]);
 }));

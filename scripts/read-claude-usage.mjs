@@ -10,7 +10,7 @@ export const MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024;
 export const MAX_LINE_BYTES = 4 * 1024 * 1024;
 export const MAX_LINES = 3_000_000;
 export const MAX_CACHE_BYTES = 128 * 1024 * 1024;
-export const CACHE_VERSION = 2;
+export const CACHE_VERSION = 3;
 const CACHE_FILE = 'claude-usage.json';
 const MAX_SAFE = Number.MAX_SAFE_INTEGER;
 const FIELDS = ['input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens', 'output_tokens'];
@@ -652,7 +652,9 @@ const HEX = /^[0-9a-f]{32}$/;
 const DIGITS = /^-?\d{1,25}$/;
 const hashText = (text) => createHash('sha256').update(text).digest('hex').slice(0, 32);
 // The change time is set by the system on every write, so a copy that restores the old size and time still differs.
-const identity = (info) => [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].map(String);
+// The device number is left out: macOS numbers volumes as it mounts them, so after a restart every unchanged log
+// would read as new, and rereading them all at once runs past the read limits.
+const identity = (info) => [info.ino, info.size, info.mtimeNs, info.ctimeNs].map(String);
 
 async function loadCache(directory, rootKey) {
   if (typeof directory !== 'string' || !directory) return null;
@@ -669,7 +671,7 @@ async function loadCache(directory, rootKey) {
 }
 
 function cachedLog(entry, info) {
-  if (!isDict(entry) || !Array.isArray(entry.at) || entry.at.length !== 5 || typeof entry.saw !== 'boolean' || !Array.isArray(entry.records))
+  if (!isDict(entry) || !Array.isArray(entry.at) || entry.at.length !== 4 || typeof entry.saw !== 'boolean' || !Array.isArray(entry.records))
     return null;
   const at = identity(info);
   if (entry.at.some((value, index) => value !== at[index])) return null;

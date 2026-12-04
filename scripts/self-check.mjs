@@ -9,11 +9,16 @@ import {writeJsonAtomic} from '../lib/atomic-file.mjs';
 import {privateFolder} from '../lib/private-folder.mjs';
 import {findProblems,METRICS,ACCOUNT_METRICS,UNMATCHED} from '../lib/self-check.mjs';
 import {HOSTS} from '../lib/combine.mjs';
+import {DEVICE_FRESH_MS} from '../lib/freshness.mjs';
 
 // A problem must last this long before it is filed, so one slow read is not a ticket.
 export const PERSIST_MS=30*60000;
 // A problem still there this long after its ticket is filed again, unless the queue still has it open.
 export const REFILE_MS=24*60*60000;
+// A problem lasts only while it is watched. Checks run after every tick while the hub is on, so a gap longer than a
+// snapshot stays current means the computer was off or asleep, and a problem seen on both sides of it starts its wait
+// again: one failed read before a shutdown and one right after the next start are not a problem that lasted the hours between.
+export const MAX_GAP_MS=DEVICE_FRESH_MS;
 export const TICKET_TIMEOUT_MS=90_000;
 // All tickets of one run together stop here, so filing never holds the tick near its deadline.
 export const FILING_BUDGET_MS=120_000;
@@ -91,11 +96,13 @@ export async function runSelfCheck(config,combined,{now=Date.now(),file=fileTick
   const state=await readState(stateFile);
   const at=new Date(now).toISOString();
   const problems=findProblems(combined);
+  const last=Date.parse(state.checkedAt);
+  const watched=Number.isFinite(last) && now-last<=MAX_GAP_MS;
   const next={};
   const filed=[];
   for(const problem of problems) {
     const old=state.problems[problem.key];
-    const entry={...problem,firstSeen:old?.firstSeen ?? at,lastSeen:at,filedAt:old?.filedAt ?? null,row:old?.row ?? null};
+    const entry={...problem,firstSeen:(watched?old?.firstSeen:null) ?? at,lastSeen:at,filedAt:old?.filedAt ?? null,row:old?.row ?? null};
     next[problem.key]=entry;
     const tickets=config.selfCheck?.tickets;
     const lasted=now-Date.parse(entry.firstSeen)>=PERSIST_MS;

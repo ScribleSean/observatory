@@ -388,6 +388,28 @@ test('the cache holds no prompts, message identities or folder names, and is reu
       }
     })));
 
+test('the cache still holds after a restart gives the disk a new device number', async () =>
+  fixture(async (root) =>
+    withCache(async (cache) => {
+      await log(root, 'one.jsonl', event('m1', 'r1', usage(1, 2, 3, 4)));
+      assert.equal((await read(root, { cacheDirectory: cache })).days[0].totalTokens, 10);
+      // macOS numbers its volumes as it mounts them, so the same unchanged file can report another device after a restart.
+      const stat = fs.promises.stat;
+      const renumbered = mock.method(fs.promises, 'stat', async (...args) => {
+        const info = await stat(...args);
+        info.dev = typeof info.dev === 'bigint' ? info.dev + 2n : info.dev + 2;
+        return info;
+      });
+      const opened = mock.method(fs.promises, 'open');
+      try {
+        assert.equal((await read(root, { cacheDirectory: cache })).days[0].totalTokens, 10);
+        assert.equal(opened.mock.callCount(), 0, 'no log is reread');
+      } finally {
+        opened.mock.restore();
+        renumbered.mock.restore();
+      }
+    })));
+
 test('a changed log is reread and a deleted log drops out', async () =>
   fixture(async (root) =>
     withCache(async (cache) => {
