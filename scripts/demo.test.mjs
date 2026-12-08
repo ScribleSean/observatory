@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,readFile,writeFile} from 'node:fs/promises';
+import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {checkDemo} from './demo.mjs';
+import {checkDemo,withLinkPreview,DEMO_URL} from './demo.mjs';
 import {snapshotNow} from '../lib/demo-clock.mjs';
 import {sampleR2Combined} from '../lib/sample-r2.mjs';
 import {claimedRunout,shown} from '../lib/forecast.mjs';
@@ -90,4 +91,28 @@ test('the sample week\'s forecast does not turn on the minute it is made',()=>{
     const hours=(claimedRunout(week)-now)/3600000;
     assert.ok(hours>44 && hours<52,`minute ${minute}: runs out ${hours.toFixed(1)} hours ahead, at the week's steady pace`);
   }
+});
+
+test('the demo page carries a large link preview with a 1200 by 630 image',async()=>{
+  const html=withLinkPreview('<html><head><title>Observatory</title></head><body></body></html>');
+  const meta=key=>html.match(new RegExp(`<meta (?:property|name)="${key}" content="([^"]*)"`))?.[1];
+  for (const key of ['description','og:title','og:description','og:site_name','og:image:alt','twitter:title','twitter:description']) assert.ok(meta(key),`${key} is set`);
+  assert.equal(meta('og:type'),'website');
+  assert.equal(meta('og:url'),DEMO_URL);
+  assert.equal(meta('og:image'),`${DEMO_URL}og.png`);
+  assert.equal(meta('twitter:image'),meta('og:image'));
+  assert.equal(meta('twitter:card'),'summary_large_image');
+  assert.equal(meta('og:image:type'),'image/png');
+  assert.equal(meta('twitter:image:alt'),meta('og:image:alt'));
+  assert.ok(html.indexOf('og:title')<html.indexOf('</head>'),'the tags sit in the head');
+  const png=readFileSync(new URL('../public/og.png',import.meta.url));
+  assert.equal(png.toString('ascii',1,4),'PNG');
+  assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[Number(meta('og:image:width')),Number(meta('og:image:height'))]);
+  assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[1200,630]);
+  assert.deepEqual(await checkDemo(await demoFolder({html,extra:{'og.png':'png'}})),[],'the demo check accepts the page and its image');
+});
+
+test('the demo may ship an empty saved-views list, so the dashboard asks for no missing file',async()=>{
+  const views=JSON.stringify({schema:'observatory-views/1',views:[]});
+  assert.deepEqual(await checkDemo(await demoFolder({extra:{'local/views.json':views}})),[]);
 });
