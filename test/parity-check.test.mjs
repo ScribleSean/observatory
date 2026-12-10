@@ -140,3 +140,26 @@ test('one computer in the combined file, or an old own snapshot, fails',{skip:ma
   const stale=await check(path.join(folder,'stale'),combined=>{combined.devices[1].collectedAt=new Date(now-3*3600000).toISOString();});
   assert.match(stale.results['both computers fresh'].detail,/Windows/);
 }));
+
+const zlib=(await import('node:zlib')).default;
+test('the raw token counter reads compressed .jsonl.zst logs the same as plain ones',{skip:typeof zlib.zstdCompressSync!=='function' && 'this Node has no zstd'},()=>withTemp(async home=>{
+  const at=new Date(now-3600000).toISOString();
+  const claude=path.join(home,'.claude','projects','fixture'),codex=path.join(home,'.codex','sessions','2026','12','01');
+  await mkdir(claude,{recursive:true});await mkdir(codex,{recursive:true});
+  const usage={input_tokens:10,cache_read_input_tokens:200,cache_creation_input_tokens:30,output_tokens:4};
+  const total=(input,cached,output)=>({input_tokens:input,cached_input_tokens:cached,output_tokens:output,total_tokens:input+output});
+  const files={[path.join(claude,'session.jsonl')]:[{type:'assistant',timestamp:at,requestId:'r1',message:{id:'m1',usage}}],
+    [path.join(codex,'rollout-2026-12-01T10-00-00-0199eeee-0000-7000-8000-000000000001.jsonl')]:[
+      {type:'event_msg',timestamp:at,payload:{type:'token_count',info:{total_token_usage:total(100,60,10)}}},
+      {type:'event_msg',timestamp:at,payload:{type:'token_count',info:{total_token_usage:total(300,200,30)}}}]};
+  for(const [file,rows] of Object.entries(files))await writeFile(file,rows.map(row=>JSON.stringify(row)).join('\n')+'\n');
+  const {CODEX_HOME:_,...env}=process.env;
+  const count=async()=>JSON.parse((await run(process.execPath,[path.resolve('scripts/harness/raw-tokens.mjs'),'UTC','8',new Date(now).toISOString(),home],{env})).stdout);
+  const plain=await count();
+  assert.ok(Object.keys(plain.claude).length && Object.keys(plain.codex).length);
+  for(const file of Object.keys(files)) {
+    await writeFile(`${file}.zst`,zlib.zstdCompressSync(await readFile(file)));
+    await rm(file);
+  }
+  assert.deepEqual(await count(),plain);
+}));

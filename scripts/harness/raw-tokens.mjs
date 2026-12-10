@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import zlib from 'node:zlib';
 
 const [timeZone='UTC',daysText='8',cutoffText='',homeArg='']=process.argv.slice(2);
 const cutoff=cutoffText?Date.parse(cutoffText):Date.now();
@@ -31,14 +32,21 @@ function add(days,date,total,cache) {
   row.total+=total;row.cacheRead+=cache;row.other+=total-cache;
 }
 
+// A finished log may be saved as .jsonl.zst. This script runs alone over ssh, so it cannot use the readers'
+// stream reader and decompresses in one call, capped like them. Without zstd it stops rather than count less.
+const MAX_ZST_BYTES=4*1024*1024*1024;
 function lines(file) {
-  try {return fs.readFileSync(file,'utf8').split('\n');}catch {return [];}
+  let bytes;
+  try {bytes=fs.readFileSync(file);}catch {return [];}
+  if(!file.endsWith('.zst'))return bytes.toString('utf8').split('\n');
+  if(typeof zlib.zstdDecompressSync!=='function')throw Error('Reading .jsonl.zst needs Node 22.15 or later');
+  return zlib.zstdDecompressSync(bytes,{maxOutputLength:MAX_ZST_BYTES}).toString('utf8').split('\n');
 }
 
 function claude() {
   const days={};
   const seen=new Set();
-  for(const file of files(path.join(home,'.claude','projects'),/\.jsonl$/)) {
+  for(const file of files(path.join(home,'.claude','projects'),/\.jsonl(\.zst)?$/)) {
     for(const line of lines(file)) {
       if(!line.includes('"usage"'))continue;
       let event;try {event=JSON.parse(line);}catch {continue;}
@@ -61,7 +69,7 @@ function codex() {
   const days={};
   const root=process.env.CODEX_HOME||path.join(home,'.codex');
   for(const folder of ['sessions','archived_sessions']) {
-    for(const file of files(path.join(root,folder),/^rollout-.*\.jsonl$/)) {
+    for(const file of files(path.join(root,folder),/^rollout-.*\.jsonl(\.zst)?$/)) {
       let last=null;
       for(const line of lines(file)) {
         if(!line.includes('"token_count"'))continue;
