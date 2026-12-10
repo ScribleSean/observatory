@@ -72,6 +72,11 @@ export function priced(sessions,timeZone=TIME_ZONE) {
   for(const session of sessions)for(const request of session.requests) {
     const total=request.values.reduce((a,b)=>a+b,0),prior=best.get(request.key);
     if(!prior || prior.total<total || (prior.total===total && (session.first ?? 0)<(prior.session.first ?? 0)))best.set(request.key,{total,session,request});
+    // Equal copies keep the 1-hour writes and fast tier that either one has.
+    if(prior && prior.total===total) {
+      const kept=best.get(request.key),other=kept.request===request?prior.request:request;
+      kept.request={...kept.request,cacheWrite1h:Math.max(kept.request.cacheWrite1h ?? 0,other.cacheWrite1h ?? 0),speed:kept.request.speed ?? other.speed ?? null};
+    }
   }
   const kept=new Map(sessions.map(session=>[session,[]]));
   for(const {session,request} of best.values())kept.get(session).push({...request,usd:priceAt(request.model,request.values,request,timeZone)});

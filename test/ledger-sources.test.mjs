@@ -490,3 +490,23 @@ test('a line over the cap is never parsed, even when it ends in the chunk that t
     }
   });
 });
+
+test('Claude: a later chunk of a request with the same token total still adds its 1-hour writes and fast tier',async()=>{
+  await withFolder(async home=>{
+    const event=(id,at,usage)=>{const line=claudeAssistant({id,at,cwd:home,usage:[10,100,1000,20]});Object.assign(line.message.usage,usage);return line;};
+    await writeClaude(home,'-code-chunks','s1',[claudePrompt({at:T,cwd:home}),
+      event('c1',T+MIN,{}),
+      event('c1',T+2*MIN,{cache_creation:{ephemeral_5m_input_tokens:400,ephemeral_1h_input_tokens:600},speed:'fast'}),
+    ]);
+    const c1=claudeOf(await read(home)).sessions[0].requests.find(request=>request.key==='c1');
+    assert.deepEqual([c1.at,c1.cacheWrite1h,c1.speed],[T+MIN,600,'fast']);
+  });
+});
+
+test('two equal copies of a request keep the 1-hour writes and fast tier either one has',async()=>{
+  const {priced}=await import('../scripts/ledger.mjs');
+  const request=(extra)=>({key:'k',at:T,model:'claude-opus-5-5',values:[0,0,1_000_000,0],agent:null,cacheWrite1h:0,speed:null,...extra});
+  const kept=[...priced([{id:'a',first:1,requests:[request({})]},{id:'b',first:2,requests:[request({cacheWrite1h:1_000_000,speed:'fast'})]}]).values()].flat();
+  assert.equal(kept.length,1);
+  assert.deepEqual([kept[0].cacheWrite1h,kept[0].speed],[1_000_000,'fast']);
+});

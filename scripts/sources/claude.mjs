@@ -53,8 +53,12 @@ export function claudeEvent(state,event,{resolve,home}) {
     else if(object(request)) {
       const prior=state.req[request.id];
       const agent=state.agent ?? (event.isSidechain===true && typeof event.agentId==='string'?event.agentId:null);
-      if(!prior || prior[2]+prior[3]+prior[4]+prior[5]<request.total)
+      const priorTotal=prior?prior[2]+prior[3]+prior[4]+prior[5]:-1;
+      if(priorTotal<request.total)
         state.req[request.id]=[prior?Math.min(prior[0],at):at,request.model,...request.values,agent,request.cacheWrite1h,request.speed];
+      // A later chunk with the same counts may be the first to say how much was a 1-hour write, or that it ran fast.
+      else if(priorTotal===request.total)
+        state.req[request.id]=[...prior.slice(0,7),Math.min(prior[4],Math.max(prior[7] ?? 0,request.cacheWrite1h)),prior[8] ?? request.speed];
     }
     if(typeof event.message.stop_reason==='string')state.stop=event.message.stop_reason;
     state.lastRole='assistant';
