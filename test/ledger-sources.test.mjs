@@ -341,3 +341,192 @@ test('a backfill read has a higher file cap than the usual window, so a long Cod
   await readLedgerSources({config,home:'/fictional',cache:memoryCache(),saveCache:false,since:Date.parse('2026-11-01T00:00:00Z'),sources:[stub]});
   assert.deepEqual(asked,[200000,20000]);
 });
+
+test('Claude: a request with no prompt caching may leave out its cache counts, and they read as 0, not Unknown',async()=>{
+  await withFolder(async home=>{
+    const plain=claudeAssistant({id:'m1',at:T,cwd:home,usage:[500,0,0,120]});
+    delete plain.message.usage.cache_read_input_tokens;delete plain.message.usage.cache_creation_input_tokens;
+    await writeClaude(home,'-code-plain','s1',[claudePrompt({at:T,cwd:home}),plain]);
+    const [session]=claudeOf(await read(home)).sessions;
+    assert.equal(session.unknownTokens,false);
+    assert.deepEqual(session.requests.find(request=>request.key==='m1').values,[500,0,0,120]);
+  });
+});
+
+const zstd=typeof (await import('node:zlib')).zstdCompressSync==='function';
+const compress=async file=>{
+  const {zstdCompressSync}=await import('node:zlib');
+  const {rm}=await import('node:fs/promises');
+  await writeFile(`${file}.zst`,zstdCompressSync(await readFile(file)));
+  await rm(file);
+  return `${file}.zst`;
+};
+
+test('Codex and Claude: a compressed .jsonl.zst transcript reads the same as the plain one, and an archived copy counts once',{skip:!zstd && 'this Node has no zstd'},async()=>{
+  await withFolder(async home=>{
+    const thread='33333333-3333-4333-8333-333333333333';
+    const events=[
+      {type:'session_meta',timestamp:iso(T),payload:{id:thread,cwd:home,source:'cli'}},
+      {type:'turn_context',timestamp:iso(T),payload:{model:'gpt-6-sol',cwd:home}},
+      codexToken(T+MIN,[1000,800,50],[1000,800,50]),
+      codexToken(T+2*MIN,[1500,1100,80],[500,300,30]),
+    ];
+    const plainHome=path.join(home,'plain'),zstHome=path.join(home,'zst');
+    await writeCodex(plainHome,thread,events);
+    const file=await compress(await writeCodex(zstHome,thread,events));
+    // Codex moves a finished rollout to archived_sessions. A copy left in both places counts once.
+    const archived=path.join(zstHome,'.codex','archived_sessions',path.basename(file));
+    await mkdir(path.dirname(archived),{recursive:true});
+    await writeFile(archived,await readFile(file));
+    await writeClaude(plainHome,'-code-z','cz',[claudePrompt({at:T,cwd:home}),claudeAssistant({id:'z1',at:T+MIN,cwd:home})],
+      {subagents:[{id:'a9',meta:{agentType:'Explore',description:'Look'},events:[claudeAssistant({id:'z2',at:T+MIN,cwd:home,agentId:'a9'})]}]});
+    await writeClaude(zstHome,'-code-z','cz',[claudePrompt({at:T,cwd:home}),claudeAssistant({id:'z1',at:T+MIN,cwd:home})],
+      {subagents:[{id:'a9',meta:{agentType:'Explore',description:'Look'},events:[claudeAssistant({id:'z2',at:T+MIN,cwd:home,agentId:'a9'})]}]});
+    await compress(path.join(zstHome,'.claude','projects','-code-z','cz.jsonl'));
+    const shape=result=>result.tools.map(tool=>tool.sessions.map(session=>[session.id,session.unknownTokens,
+      session.requests.map(request=>[request.model,request.values,request.agent]).sort(byJson)]));
+    const plain=await read(plainHome),zst=await read(zstHome);
+    assert.deepEqual(shape(zst),shape(plain));
+    assert.equal(claudeOf(zst).sessions.length,1,'a compressed main transcript and its subagents stay one session');
+    assert.equal(codexOf(zst).sessions[0].requests.length,2);
+  });
+});
+
+test('a compressed transcript larger than the cap makes its tool Unknown, not smaller',{skip:!zstd && 'this Node has no zstd'},async()=>{
+  const {readLines}=await import('../scripts/sources/jsonl.mjs');
+  await withFolder(async home=>{
+    const file=await compress(await writeCodex(home,'44444444-4444-4444-8444-444444444444',[codexToken(T,[1,0,1],[1,0,1])]));
+    await assert.rejects(readLines(file,{maxBytes:10},()=>{}),error=>error.reason==='too-large');
+    let seen=0;
+    await readLines(file,{},()=>seen++);
+    assert.equal(seen,1);
+  });
+});
+
+test('Codex: the request ledger wins over running totals from where it starts, counts compaction spend, keeps the tier through other settings, and a fork copy counts once',async()=>{
+  await withFolder(async home=>{
+    const parent='55555555-5555-4555-8555-555555555555',child='66666666-6666-4666-8666-666666666666';
+    const usage=([input,cached,output])=>({input_tokens:input,cached_input_tokens:cached,cache_write_input_tokens:0,output_tokens:output,reasoning_output_tokens:0,total_tokens:input+output});
+    const record=(at,id,counts)=>({type:'token_usage_record',timestamp:iso(at),payload:{thread_id:parent,turn_id:'t',response_id:id,usage:usage(counts)}});
+    const settings=(at,tier)=>({type:'event_msg',timestamp:iso(at),payload:{type:'thread_settings_applied',thread_id:parent,thread_settings:{model:'gpt-6-sol',service_tier:tier}}});
+    await writeCodex(home,parent,[
+      {type:'session_meta',timestamp:iso(T),payload:{id:parent,cwd:home,source:'cli'}},
+      {type:'turn_context',timestamp:iso(T),payload:{model:'gpt-6-sol',cwd:home}},
+      // An older turn with running totals only.
+      codexToken(T+MIN,[1000,800,50],[1000,800,50]),
+      settings(T+2*MIN,'priority'),
+      // From here the ledger has every request. Its token_count snapshots are not counted again.
+      record(T+3*MIN,'resp-1',[500,300,30]),
+      codexToken(T+3*MIN,[1500,1100,80],[500,300,30]),
+      // A settings change that does not name a tier leaves the tier as it was.
+      {type:'event_msg',timestamp:iso(T+3*MIN+1000),payload:{type:'thread_settings_applied',thread_id:parent,thread_settings:{model:'gpt-6-sol',reasoning_effort:'high'}}},
+      // A compaction request the running totals never show.
+      record(T+4*MIN,'resp-2',[4000,0,200]),
+    ]);
+    await writeCodex(home,child,[
+      {type:'session_meta',timestamp:iso(T+5*MIN),payload:{id:child,cwd:home,forked_from_id:parent}},
+      {type:'session_meta',timestamp:iso(T),payload:{id:parent,cwd:home}},
+      {type:'turn_context',timestamp:iso(T+5*MIN),payload:{model:'gpt-6-sol',cwd:home}},
+      record(T+3*MIN,'resp-1',[500,300,30]),
+      record(T+6*MIN,'resp-3',[100,0,10]),
+    ]);
+    const tools=(await read(home)).tools;
+    const codexTool=tools.find(tool=>tool.source.id==='codex');
+    const all=codexTool.sessions.flatMap(session=>session.requests);
+    const {priced}=await import('../scripts/ledger.mjs');
+    const kept=[...priced(codexTool.sessions).values()].flat();
+    assert.deepEqual(kept.map(request=>request.values).sort(byJson),[[200,800,0,50],[200,300,0,30],[4000,0,0,200],[100,0,0,10]].sort(byJson));
+    assert.ok(all.length>=4);
+    assert.equal(kept.find(request=>request.values[0]===4000).speed,'fast','priority is the fast tier');
+    assert.equal(kept.find(request=>request.values[1]===800).speed,null,'before the tier was set');
+  });
+});
+
+test('Claude: 1-hour cache writes and the fast tier are read, and a 1-hour count above the write total is unreadable',async()=>{
+  await withFolder(async home=>{
+    const event=(id,usage)=>{const line=claudeAssistant({id,at:T+MIN,cwd:home,usage:[10,100,1000,20]});Object.assign(line.message.usage,usage);return line;};
+    await writeClaude(home,'-code-hour','s1',[claudePrompt({at:T,cwd:home}),
+      event('h1',{cache_creation:{ephemeral_5m_input_tokens:400,ephemeral_1h_input_tokens:600},speed:'fast'}),
+      event('h2',{}),
+    ]);
+    await writeClaude(home,'-code-bad','s2',[claudePrompt({at:T,cwd:home}),event('h3',{cache_creation:{ephemeral_1h_input_tokens:5000}})]);
+    const sessions=claudeOf(await read(home)).sessions;
+    const requests=sessions.find(session=>session.id==='s1').requests;
+    const h1=requests.find(request=>request.key==='h1'),h2=requests.find(request=>request.key==='h2');
+    assert.deepEqual([h1.cacheWrite1h,h1.speed],[600,'fast']);
+    assert.deepEqual([h2.cacheWrite1h,h2.speed],[0,null]);
+    assert.equal(sessions.find(session=>session.id==='s2').unknownTokens,true);
+  });
+});
+
+test('a last line without a newline is read on a later collection even when the file did not change again',async()=>{
+  const {parseWithCache}=await import('../scripts/sources/common.mjs');
+  const {stat}=await import('node:fs/promises');
+  await withFolder(async home=>{
+    const file=path.join(home,'tail.jsonl');
+    await writeFile(file,'{"n":1}\n{"n":2}');
+    const status=await stat(file),info={size:status.size,mtimeMs:status.mtimeMs,ino:status.ino};
+    const cache=memoryCache(1);
+    const parse=now=>parseWithCache(file,info,{cache,fresh:()=>({seen:[]}),keep:[],each:(state,event)=>state.seen.push(event.n),now});
+    assert.deepEqual((await parse(status.mtimeMs+1000)).seen,[1],'just written: the last line waits');
+    assert.deepEqual((await parse(status.mtimeMs+60000)).seen,[1,2],'quiet now: the same file is read past where it stopped');
+    assert.deepEqual((await parse(status.mtimeMs+120000)).seen,[1,2],'and then it is not read again');
+  });
+});
+
+test('a line over the cap is never parsed, even when it ends in the chunk that takes it over',{skip:!zstd&&'this Node has no zstd'},async()=>{
+  const {zstdCompressSync}=await import('node:zlib');
+  await withFolder(async folder=>{
+    const long=JSON.stringify({n:2,pad:'x'.repeat(2000)});
+    const text=[JSON.stringify({n:1}),long,JSON.stringify({n:3}),JSON.stringify({n:4,pad:'y'.repeat(3000)})].join('\n');
+    const plain=path.join(folder,'a.jsonl'),packed=path.join(folder,'b.jsonl.zst');
+    await writeFile(plain,`${text}\n`);
+    await writeFile(packed,zstdCompressSync(Buffer.from(text)));
+    for(const file of [plain,packed]) {
+      const seen=[],bigs=[];
+      await readLines(file,{maxLineBytes:1000,big:edge=>bigs.push(edge.length),final:true},event=>seen.push(event.n));
+      assert.deepEqual(seen,[1,3],file.endsWith('.zst')?'compressed':'plain');
+      assert.equal(bigs.length,2,'each long line goes to big, the last one too');
+    }
+  });
+});
+
+test('Claude: a later chunk of a request with the same token total still adds its 1-hour writes and fast tier',async()=>{
+  await withFolder(async home=>{
+    const event=(id,at,usage)=>{const line=claudeAssistant({id,at,cwd:home,usage:[10,100,1000,20]});Object.assign(line.message.usage,usage);return line;};
+    await writeClaude(home,'-code-chunks','s1',[claudePrompt({at:T,cwd:home}),
+      event('c1',T+MIN,{}),
+      event('c1',T+2*MIN,{cache_creation:{ephemeral_5m_input_tokens:400,ephemeral_1h_input_tokens:600},speed:'fast'}),
+    ]);
+    const c1=claudeOf(await read(home)).sessions[0].requests.find(request=>request.key==='c1');
+    assert.deepEqual([c1.at,c1.cacheWrite1h,c1.speed],[T+MIN,600,'fast']);
+  });
+});
+
+test('two equal copies of a request keep the 1-hour writes and fast tier either one has',async()=>{
+  const {priced}=await import('../scripts/ledger.mjs');
+  const request=(extra)=>({key:'k',at:T,model:'claude-opus-5-5',values:[0,0,1_000_000,0],agent:null,cacheWrite1h:0,speed:null,...extra});
+  const kept=[...priced([{id:'a',first:1,requests:[request({})]},{id:'b',first:2,requests:[request({cacheWrite1h:1_000_000,speed:'fast'})]}]).values()].flat();
+  assert.equal(kept.length,1);
+  assert.deepEqual([kept[0].cacheWrite1h,kept[0].speed],[1_000_000,'fast']);
+});
+
+test('Codex: a running total logged just before the first ledger record of its turn is not counted again, and turn_context can set the tier',async()=>{
+  await withFolder(async home=>{
+    const id='77777777-7777-4777-8777-777777777777';
+    const usage=([input,cached,output])=>({input_tokens:input,cached_input_tokens:cached,cache_write_input_tokens:0,output_tokens:output,reasoning_output_tokens:0,total_tokens:input+output});
+    await writeCodex(home,id,[
+      {type:'session_meta',timestamp:iso(T),payload:{id,cwd:home,source:'cli'}},
+      {type:'turn_context',timestamp:iso(T),payload:{turn_id:'t1',model:'gpt-6-sol',cwd:home}},
+      codexToken(T+MIN,[1000,800,50],[1000,800,50]),
+      {type:'turn_context',timestamp:iso(T+2*MIN),payload:{turn_id:'t2',model:'gpt-6-sol',cwd:home,service_tier:'priority'}},
+      // The snapshot of t2's request is written a moment before its record.
+      codexToken(T+3*MIN-1,[1500,1100,80],[500,300,30]),
+      {type:'token_usage_record',timestamp:iso(T+3*MIN),payload:{thread_id:id,turn_id:'t2',response_id:'resp-1',usage:usage([500,300,30])}},
+    ]);
+    const tool=(await read(home)).tools.find(each=>each.source.id==='codex');
+    const requests=tool.sessions.flatMap(session=>session.requests);
+    assert.deepEqual(requests.map(request=>request.values).sort(byJson),[[200,800,0,50],[200,300,0,30]].sort(byJson),'t1 by its running total, t2 once by its record');
+    assert.equal(requests.find(request=>request.values[1]===300).speed,'fast');
+  });
+});

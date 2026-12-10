@@ -105,6 +105,7 @@ export function bucketDates(period: Period): string[] {
 export function periodNote(period: Period, today: string): string {
   const { unit, current, first, last } = period;
   if (unit === 'all' || unit === 'year') return '';
+  if (unit === 'last90') return current ? 'To today' : '';
   if (current) return unit === 'day' ? 'Today' : `This ${unit}`;
   const daysBack = Math.round((utc(today).getTime() - utc(last).getTime()) / 86400000);
   if (unit === 'day') return daysBack === 1 ? 'Yesterday' : '';

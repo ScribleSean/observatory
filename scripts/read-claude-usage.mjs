@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { TIME_ZONE } from '../lib/timezone.mjs';
 import { writeAtomic } from '../lib/atomic-file.mjs';
+import { readLines, isCompressed, isTranscript } from './sources/jsonl.mjs';
 
 export const MAX_FILES = 50_000;
 export const MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024;
@@ -385,14 +386,14 @@ async function walk(directory, projects, found, limits) {
       } catch {
         target = null;
       }
-      if (target?.isDirectory() || entry.name.endsWith('.jsonl')) throw new Unavailable();
+      if (target?.isDirectory() || isTranscript(entry.name)) throw new Unavailable();
       continue;
     }
     if (entry.isDirectory()) {
       folders.push(full);
       continue;
     }
-    if (!entry.name.endsWith('.jsonl')) continue;
+    if (!isTranscript(entry.name)) continue;
     if ((await isSymlink(full)) || !(await isFile(full))) throw new Unavailable();
     found.files.push(full);
     if (found.files.length > limits.MAX_FILES) throw new Unavailable();
@@ -411,7 +412,8 @@ function observe(event) {
   if (!isDict(message) || get(message, 'role') !== 'assistant') throw new Unavailable();
   const usage = get(message, 'usage');
   if (!isDict(usage)) throw new Unavailable();
-  const values = FIELDS.map((field) => number(get(usage, field)));
+  // A request with no prompt caching may leave out the two cache counts: absent is 0, unreadable is not.
+  const values = FIELDS.map((field) => (field.startsWith('cache_') && get(usage, field) === undefined ? 0 : number(get(usage, field))));
   const id = get(message, 'id');
   const requestId = get(event, 'requestId');
   const instant = timestamp(get(event, 'timestamp'));
@@ -526,37 +528,55 @@ function skippableType(line) {
   }
 }
 
+function lineReader(state, log, limits) {
+  const count = (lines, bytes) => {
+    state.lines += lines;
+    state.bytesRead += bytes;
+    if (state.lines > limits.MAX_LINES || state.bytesRead > limits.MAX_TOTAL_BYTES) throw new OverBudget();
+  };
+  // length: the line's bytes with its newline, which a compressed line comes without.
+  const handleLine = (line, length = line.length) => {
+    if (line.length > limits.MAX_LINE_BYTES) {
+      if (!skippableType(line)) throw new Unavailable();
+      count(1, length);
+      return;
+    }
+    count(1, length);
+    if (line.every((byte) => BLANK.has(byte))) return;
+    let event;
+    try {
+      event = parseLine(decoder.decode(line));
+    } catch {
+      throw new Unavailable();
+    }
+    const observation = observe(event);
+    if (observation === null) return;
+    log.saw = true;
+    if (observation !== SKIP) log.add(observation);
+  };
+  return { count, handleLine };
+}
+
+// A .jsonl.zst transcript is decompressed by the shared stream reader and read whole. A line too long to
+// keep comes back as its first and last 64 KB of text, so only its start decides whether it may be skipped.
+async function readCompressedFile(file, state, log, limits) {
+  const { count, handleLine } = lineReader(state, log, limits);
+  const big = (text) => {
+    if (!skippableType(Buffer.from(text).subarray(0, TYPE_PREFIX_BYTES))) throw new Unavailable();
+    count(1, limits.MAX_LINE_BYTES + 1);
+  };
+  await readLines(file, { raw: true, maxLineBytes: limits.MAX_LINE_BYTES, big }, (line) => handleLine(line, line.length + 1));
+}
+
 async function readFile(file, state, log, limits) {
+  if (isCompressed(file)) return readCompressedFile(file, state, log, limits);
   const handle = await fs.promises.open(file, 'r');
   try {
     const chunk = Buffer.allocUnsafe(1024 * 1024);
     let pending = [];
     let pendingLength = 0;
     let skipping = false;
-    const count = (lines, bytes) => {
-      state.lines += lines;
-      state.bytesRead += bytes;
-      if (state.lines > limits.MAX_LINES || state.bytesRead > limits.MAX_TOTAL_BYTES) throw new OverBudget();
-    };
-    const handleLine = (line) => {
-      if (line.length > limits.MAX_LINE_BYTES) {
-        if (!skippableType(line)) throw new Unavailable();
-        count(1, line.length);
-        return;
-      }
-      count(1, line.length);
-      if (line.every((byte) => BLANK.has(byte))) return;
-      let event;
-      try {
-        event = parseLine(decoder.decode(line));
-      } catch {
-        throw new Unavailable();
-      }
-      const observation = observe(event);
-      if (observation === null) return;
-      log.saw = true;
-      if (observation !== SKIP) log.add(observation);
-    };
+    const { count, handleLine } = lineReader(state, log, limits);
     for (;;) {
       const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
       if (bytesRead === 0) break;

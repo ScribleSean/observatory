@@ -45,8 +45,8 @@ function sessionDay(source,session,part,{titles}) {
   for(const request of requests) {
     const [input,cacheRead,cacheWrite,output]=request.values;
     tokens.input+=input;tokens.cacheRead+=cacheRead;tokens.cacheWrite+=cacheWrite;tokens.output+=output;
-    const model=models.get(request.model) ?? {model:request.model,usd:[],outputTokens:0};
-    model.usd.push(request.usd);model.outputTokens+=output;models.set(request.model,model);
+    const model=models.get(request.model) ?? {model:request.model,usd:[],outputTokens:0,totalTokens:0};
+    model.usd.push(request.usd);model.outputTokens+=output;model.totalTokens+=input+cacheRead+cacheWrite+output;models.set(request.model,model);
     const kind=request.agent?part.kindOf.get(request.agent) ?? 'other':'main';
     const group=kinds.get(kind) ?? {kind,usd:[],subagents:0};
     group.usd.push(request.usd);kinds.set(kind,group);
@@ -92,13 +92,14 @@ function sessionDay(source,session,part,{titles}) {
     for(const unit of own)units.add(unit);
     return {...row,merges:row.merges===null?null:own.size};
   }).sort((a,b)=>(b.commits ?? -1)-(a.commits ?? -1) || byUsd(a,b) || a.repo.localeCompare(b.repo));
-  const times=[...requests.map(request=>request.at),...part.commits.map(commit=>commit.at)];
+  // Requests are sorted, so the span needs no spread (Math.min(...) overflows on a very long session).
+  const times=[requests[0]?.at,requests.at(-1)?.at,...part.commits.map(commit=>commit.at)].filter(Number.isFinite);
   return {row:{id:ledgerId(source.id,session.id),title:titles?session.title ?? null:null,
     origin:session.origin==='headless' || session.origin==='interactive'?session.origin:null,
     task:isWorkKind(session.task)?session.task:null,repo,
-    firstAt:new Date(Math.min(...times)).toISOString(),lastAt:new Date(Math.max(...times)).toISOString(),
+    firstAt:new Date(times.reduce((a,b)=>Math.min(a,b))).toISOString(),lastAt:new Date(times.reduce((a,b)=>Math.max(a,b))).toISOString(),
     apiUsd,tokens,
-    models:[...models.values()].map(model=>({model:model.model,apiUsd:usd(model.usd),outputTokens:model.outputTokens}))
+    models:[...models.values()].map(model=>({model:model.model,apiUsd:usd(model.usd),outputTokens:model.outputTokens,totalTokens:model.totalTokens}))
       .sort((a,b)=>byUsd(a,b) || b.outputTokens-a.outputTokens || a.model.localeCompare(b.model)),
     kinds:[...kinds.values()].map(group=>({kind:group.kind,apiUsd:usd(group.usd),subagents:group.subagents})).sort((a,b)=>byUsd(a,b) || a.kind.localeCompare(b.kind)),
     ship:ships},units,subagents:part.started.length};
@@ -126,8 +127,8 @@ function dayRecord(tool,date,parts) {
   for(const {row,units:own} of parts) {
     for(const key of Object.keys(tokens))tokens[key]+=row.tokens[key];
     for(const model of row.models) {
-      const kept=models.get(model.model) ?? {model:model.model,usd:[],outputTokens:0};
-      kept.usd.push(model.apiUsd);kept.outputTokens+=model.outputTokens;models.set(model.model,kept);
+      const kept=models.get(model.model) ?? {model:model.model,usd:[],outputTokens:0,totalTokens:0};
+      kept.usd.push(model.apiUsd);kept.outputTokens+=model.outputTokens;kept.totalTokens+=model.totalTokens;models.set(model.model,kept);
     }
     for(const kind of row.kinds) {
       const kept=kinds.get(kind.kind) ?? {kind:kind.kind,usd:[],subagents:0};
@@ -157,7 +158,7 @@ function dayRecord(tool,date,parts) {
   return {date,tool,status:'ok',
     apiUsd:round(sumOr(sessions.map(row=>row.apiUsd))),sessionCount:sessions.length,
     subagents:parts.reduce((sum,part)=>sum+part.subagents,0),tokens,
-    models:[...models.values()].map(model=>({model:model.model,apiUsd:round(sumOr(model.usd)),outputTokens:model.outputTokens}))
+    models:[...models.values()].map(model=>({model:model.model,apiUsd:round(sumOr(model.usd)),outputTokens:model.outputTokens,totalTokens:model.totalTokens}))
       .sort((a,b)=>byUsd(a,b) || b.outputTokens-a.outputTokens || a.model.localeCompare(b.model)),
     kinds:[...kinds.values()].map(kind=>({kind:kind.kind,apiUsd:round(sumOr(kind.usd)),subagents:kind.subagents})).sort((a,b)=>byUsd(a,b) || a.kind.localeCompare(b.kind)),
     origins:[...origins.values()].map(origin=>({origin:origin.origin,apiUsd:round(sumOr(origin.usd)),sessions:origin.sessions})).sort((a,b)=>byUsd(a,b) || a.origin.localeCompare(b.origin)),
@@ -179,7 +180,7 @@ export function buildLedgerHistory({tools,joined,timeZone,titles}) {
   for(const {source,sessions,dates,unknownBefore=null} of tools) {
     const wanted=new Set(dates);
     const byDate=new Map(dates.map(date=>[date,[]]));
-    const pricedRequests=priced(sessions);
+    const pricedRequests=priced(sessions,timeZone);
     for(const session of sessions) {
       const key=`${source.id}:${session.id}`;
       const requests=pricedRequests.get(session);

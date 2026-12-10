@@ -253,11 +253,12 @@ test('a subagent file belongs to the session folder it sits in, whatever id its 
   assert.equal(sessions[0].subagentTokens,300);
 }));
 
-test('a usage line from today missing a counted field makes the day Unknown',async()=>withFolder(async folder=>{
+test('a usage line from today with an unreadable counted field makes the day Unknown',async()=>withFolder(async folder=>{
   const project=path.join(folder,'.claude','projects','p');
   await mkdir(project,{recursive:true});
   const line=assistant({id:'m1',request:'r',at:'2026-10-21T13:00:00Z',sessionId:'s',cwd:repo,side:false,tokens:usage(10,10)});
-  delete line.message.usage.cache_creation_input_tokens;
+  // A missing cache count reads as 0 (a request with no prompt caching), but one that is there and not a count is unreadable.
+  line.message.usage.cache_creation_input_tokens='many';
   await writeFile(path.join(project,'a.jsonl'),lines([line]));
   assert.equal((await collectProjectTokens({claudeFolder:path.join(folder,'.claude'),now,timeZone,home})).providers.claude.status,'unavailable');
 }));
@@ -452,6 +453,60 @@ test('a session with an Unknown subagent split lists no subagents',async()=>with
   assert.deepEqual(main.subagents,[{id:sessionHash('claude','a1'),totalTokens:1000}],'named by its file when no turn carries the id');
 }));
 
+const zlib=(await import('node:zlib')).default;
+const zstd=typeof zlib.zstdCompressSync==='function';
+async function compressAll(folder) {
+  const {readdir}=await import('node:fs/promises');
+  for(const entry of await readdir(folder,{recursive:true,withFileTypes:true})) {
+    if(!entry.isFile() || !entry.name.endsWith('.jsonl'))continue;
+    const file=path.join(entry.parentPath,entry.name);
+    await writeFile(`${file}.zst`,zlib.zstdCompressSync(await readFile(file)));
+    await rm(file);
+  }
+}
+async function forkedPair(folder) {
+  const parentId='0199dddd-0000-7000-8000-000000000001',forkId='0199dddd-0000-7000-8000-000000000002';
+  const cwd=`${home}/Developer/demo-app`;
+  const t=(input,output)=>({input_tokens:input,cached_input_tokens:0,cache_write_input_tokens:0,output_tokens:output,reasoning_output_tokens:0,total_tokens:input+output});
+  const at=(timestamp,type,payload)=>({timestamp,type,payload});
+  const meta=(timestamp,id,extra={})=>at(timestamp,'session_meta',{id,cwd,history_mode:'legacy',...extra});
+  const tokens=(timestamp,total,last)=>at(timestamp,'event_msg',{type:'token_count',info:{total_token_usage:total,last_token_usage:last}});
+  const parentLines=[meta('2026-10-21T13:00:00.000Z',parentId),at('2026-10-21T13:00:01.000Z','turn_context',{cwd,model:'gpt-5.5'}),
+    tokens('2026-10-21T13:05:00.000Z',t(3000,300),t(2000,200))];
+  const dir=path.join(folder,'.codex','archived_sessions');
+  await mkdir(dir,{recursive:true});
+  const parentFile=path.join(dir,`rollout-2026-10-21T09-00-00-${parentId}.jsonl`);
+  await writeFile(parentFile,lines(parentLines));
+  await writeFile(path.join(dir,`rollout-2026-10-21T11-00-00-${forkId}.jsonl`),lines([meta('2026-10-21T15:00:00.000Z',forkId,{forked_from_id:parentId}),
+    ...parentLines.map(line=>({...line,timestamp:'2026-10-21T15:00:00.002Z'})),tokens('2026-10-21T15:02:00.000Z',t(3500,350),t(500,50))]));
+  return parentFile;
+}
+
+test('compressed .jsonl.zst logs read the same as plain ones, and a fork finds its compressed parent',{skip:!zstd && 'this Node has no zstd'},async()=>withFolder(async folder=>{
+  const parentFile=await forkedPair(folder);
+  const plain=await fixture(folder);
+  assert.equal(plain.providers.claude.status,'ok');
+  assert.equal(plain.providers.codex.status,'ok');
+  await compressAll(folder);
+  assert.deepEqual(await collectProjectTokens({claudeFolder:path.join(folder,'.claude'),codexFolder:path.join(folder,'.codex'),now,timeZone,home}),plain);
+  // An old parent is read only for the turns its fork copied, found by the thread id in its file name.
+  await utimes(`${parentFile}.zst`,new Date('2026-10-15T00:00:00Z'),new Date('2026-10-15T00:00:00Z'));
+  const codex=(await collectProjectTokens({codexFolder:path.join(folder,'.codex'),now,timeZone,home})).providers.codex;
+  assert.equal(codex.status,'ok');
+  assert.equal(codex.sessions.find(row=>row.id===sessionHash('codex','0199dddd-0000-7000-8000-000000000002')).models[0].totalTokens,550);
+}));
+
+test('without zstd in Node a compressed log makes the day Unknown, not smaller',{skip:!zstd && 'this Node has no zstd'},async()=>withFolder(async folder=>{
+  await fixture(folder);
+  await compressAll(folder);
+  const saved=Object.getOwnPropertyDescriptor(zlib,'createZstdDecompress');
+  Object.defineProperty(zlib,'createZstdDecompress',{...saved,value:undefined});
+  try {
+    const raw=await collectProjectTokens({claudeFolder:path.join(folder,'.claude'),codexFolder:path.join(folder,'.codex'),now,timeZone,home});
+    assert.deepEqual([raw.providers.claude.status,raw.providers.codex.status],['unavailable','unavailable']);
+  } finally {Object.defineProperty(zlib,'createZstdDecompress',saved);}
+}));
+
 test('pulled subagent rows are checked, and a row from an older version still passes',async()=>withFolder(async folder=>{
   await subagentFixture(folder);
   const row=buildProjectTokens(await collectProjectTokens({claudeFolder:path.join(folder,'.claude'),now,timeZone,home}),'Mac',now);
@@ -472,3 +527,47 @@ test('pulled subagent rows are checked, and a row from an older version still pa
   assert.deepEqual([old.projects[0].sessions[0].subagents,old.projects[0].sessions[0].subagentCount],[[],null]);
 }));
 
+
+const codexTotals=async folder=>{
+  const result=await collectProjectTokens({codexFolder:path.join(folder,'.codex'),now,timeZone,home,limits:{maxLineBytes:1000}});
+  if(result.providers.codex.status!=='ok')return result.providers.codex.status;
+  return Object.fromEntries(result.providers.codex.sessions.map(row=>[row.id,row.models.reduce((sum,model)=>sum+model.totalTokens,0)]));
+};
+const t=(input,cached,output)=>({input_tokens:input,cached_input_tokens:cached,cache_write_input_tokens:0,output_tokens:output,reasoning_output_tokens:0,total_tokens:input+output});
+const codexAt=(timestamp,type,payload)=>({timestamp,type,payload});
+
+test('the Codex request ledger wins over running totals from where it starts and counts a compaction request',async()=>withFolder(async folder=>{
+  const parentId='0199eeee-0000-7000-8000-000000000001',forkId='0199eeee-0000-7000-8000-000000000002';
+  const cwd=`${home}/Developer/demo-app`;
+  const tokens=(timestamp,total,last)=>codexAt(timestamp,'event_msg',{type:'token_count',info:{total_token_usage:total,last_token_usage:last}});
+  const record=(timestamp,id,usage)=>codexAt(timestamp,'token_usage_record',{thread_id:parentId,turn_id:'t',response_id:id,usage});
+  const dir=path.join(folder,'.codex','sessions','2026','10','21');
+  await mkdir(dir,{recursive:true});
+  await writeFile(path.join(dir,`rollout-2026-10-21T09-00-00-${parentId}.jsonl`),lines([
+    codexAt('2026-10-21T13:00:00.000Z','session_meta',{id:parentId,cwd}),codexAt('2026-10-21T13:00:01.000Z','turn_context',{cwd,model:'gpt-5.5'}),
+    // Running totals only, before the ledger starts.
+    tokens('2026-10-21T13:05:00.000Z',t(1000,800,50),t(1000,800,50)),
+    // From here every request has a record, and its snapshot is not counted again.
+    record('2026-10-21T13:10:00.000Z','resp-1',t(500,300,30)),tokens('2026-10-21T13:10:00.000Z',t(1500,1100,80),t(500,300,30)),
+    // A compaction request the running totals never show.
+    record('2026-10-21T13:20:00.000Z','resp-2',t(4000,0,200))]));
+  await writeFile(path.join(dir,`rollout-2026-10-21T10-00-00-${forkId}.jsonl`),lines([
+    codexAt('2026-10-21T14:00:00.000Z','session_meta',{id:forkId,cwd,forked_from_id:parentId}),codexAt('2026-10-21T14:00:01.000Z','turn_context',{cwd,model:'gpt-5.5'}),
+    record('2026-10-21T13:10:00.000Z','resp-1',t(500,300,30)),record('2026-10-21T14:05:00.000Z','resp-3',t(100,0,10))]));
+  assert.deepEqual(await codexTotals(folder),{[sessionHash('codex',parentId)]:1050+530+4200,[sessionHash('codex',forkId)]:110});
+}));
+
+test('a Codex line over the line cap is skipped, not parsed, plain or compressed',async()=>withFolder(async folder=>{
+  const id='0199ffff-0000-7000-8000-000000000001';
+  const cwd=`${home}/Developer/demo-app`;
+  const dir=path.join(folder,'.codex','sessions','2026','10','21');
+  await mkdir(dir,{recursive:true});
+  const long={...codexAt('2026-10-21T13:10:00.000Z','event_msg',{type:'token_count',info:{total_token_usage:t(3000,0,300),last_token_usage:t(2000,0,200)}}),note:'x'.repeat(2000)};
+  await writeFile(path.join(dir,`rollout-2026-10-21T09-00-00-${id}.jsonl`),lines([
+    codexAt('2026-10-21T13:00:00.000Z','session_meta',{id,cwd}),codexAt('2026-10-21T13:00:01.000Z','turn_context',{cwd,model:'gpt-5.5'}),
+    codexAt('2026-10-21T13:05:00.000Z','event_msg',{type:'token_count',info:{total_token_usage:t(1000,0,100),last_token_usage:t(1000,0,100)}}),long]));
+  assert.deepEqual(await codexTotals(folder),{[sessionHash('codex',id)]:1100});
+  if(!zstd)return;
+  await compressAll(folder);
+  assert.deepEqual(await codexTotals(folder),{[sessionHash('codex',id)]:1100});
+}));

@@ -3,16 +3,19 @@
 // data joins spend to screen time yet, so the view does not guess one.
 import type { Frame, MyAppsVM, Num, ScreenTimeVM } from '../../../../lib/view-r2.mjs';
 import type { ConfigEcho } from '../../../../lib/r2-shape.mjs';
-import type { Scope } from '../../../../lib/scope.mjs';
+import type { Scope, Range } from '../../../../lib/scope.mjs';
+import { useContext } from 'react';
+import { R2Context } from '../data';
 import { buildScreenTime, metric } from '../../../../lib/view-r2.mjs';
-import { Block, BarList, Columns, Side, StateView, Strip, UNKNOWN, bucketWord, clock, dateIn, dayColumns, hours, labelSteps, money, names, partBars, plural, share, timeAxis, type Cell, type Column } from './parts';
+import { Block, BarList, Columns, Side, StateView, Strip, UNKNOWN, bucketWord, clock, dateIn, dayColumns, drillUnit, hours, labelSteps, money, names, partBars, plural, share, timeAxis, type Cell, type Column } from './parts';
 import './more.css';
 
-export type ScreenTimeData = { vm: ScreenTimeVM; spend: Num | null; config: ConfigEcho[]; now: number };
+/** `open` moves the range, so a click on a bar opens the range under it. Without it a bar only shows its numbers. */
+export type ScreenTimeData = { vm: ScreenTimeVM; spend: Num | null; config: ConfigEcho[]; now: number; open?: (range: Range) => void };
 
 const AI = 'AI apps';
 
-export function ScreenTimeBody({ vm, spend, config, now }: ScreenTimeData) {
+export function ScreenTimeBody({ vm, spend, config, now, open }: ScreenTimeData) {
   const frame = vm.frame as Frame, { period } = frame, timeZone = frame.timeZone;
   const selected = frame.devices.filter(device => device.selected);
   const on = (host: string) => config.find(row => row.host === host)?.sources.screenTime === true;
@@ -43,6 +46,7 @@ export function ScreenTimeBody({ vm, spend, config, now }: ScreenTimeData) {
   const foot = footParts.length ? <>{stale.length > 0 && <span className="dot stale" />}{tracked.length < selected.length ? `${names(tracked.map(device => device.name))} only. ` : ''}{footParts.join('. ')}.</> : undefined;
   const today = dateIn(now, timeZone);
   const hourly = period.unit === 'day';
+  const drill = drillUnit(period.unit);
   const columns: Column[] = hourly
     ? (vm.hours ?? Array(24).fill(null)).map((value, hour) => ({ key: String(hour), label: hour === 0 ? '12a' : hour === 12 ? '12p' : hour < 12 ? `${hour}a` : `${hour - 12}p`, n: hour,
       value: vm.hours ? value : null, full: `${hour % 12 || 12} ${hour < 12 ? 'AM' : 'PM'}` }))
@@ -51,7 +55,8 @@ export function ScreenTimeBody({ vm, spend, config, now }: ScreenTimeData) {
     <div className="grid more">
       <Strip cells={cells} foot={foot} four />
       <Block span={8} title="Hours at the screen" sub={`per ${bucketWord(period.unit)}, ${names(tracked.map(device => device.name))}`}>
-        <Columns columns={columns} format={hours} axis={timeAxis} steps={hourly ? [1, 3, 6, 12] : labelSteps(period.unit)} hint={hourly ? 'Hover a bar for its minutes' : 'Hover a bar for its hours'} />
+        <Columns columns={columns} format={hours} axis={timeAxis} steps={hourly ? [1, 3, 6, 12] : labelSteps(period.unit)} noun={hourly ? 'minutes' : 'hours'}
+          drill={drill} onOpen={open && drill ? key => open({ unit: drill, anchor: key }) : undefined} />
       </Block>
       <Side><Block span={4} title="By kind of app" sub="share of screen time">
         <div className="bb kinds">{categories.length ? <BarList items={partBars(categories)} format={hours} /> : <div className="fa">Not tracked by kind of app on these computers.</div>}</div>
@@ -101,5 +106,6 @@ function MyApps({ vm, period }: { vm: MyAppsVM; period: string }) {
 
 export function ScreenTime({ snapshot, scope, now }: { snapshot: { view: { config?: ConfigEcho[] } }; scope: Scope; now: number }) {
   const vm = buildScreenTime(snapshot, scope, { now });
-  return <ScreenTimeBody vm={vm} spend={metric(snapshot, 'spend', scope, { now })} config={snapshot.view.config ?? []} now={now} />;
+  const ui = useContext(R2Context);
+  return <ScreenTimeBody vm={vm} spend={metric(snapshot, 'spend', scope, { now })} config={snapshot.view.config ?? []} now={now} open={ui ? range => ui.setScope({ ...scope, range }) : undefined} />;
 }

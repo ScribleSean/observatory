@@ -9,6 +9,7 @@ import {createHash} from 'node:crypto';
 import {TIME_ZONE} from '../lib/timezone.mjs';
 import {writeAtomic} from '../lib/atomic-file.mjs';
 import {binOf,EFFORTS,MODEL_NAME,SPEEDS} from '../lib/drift.mjs';
+import {readLines,isCompressed,isTranscript} from './sources/jsonl.mjs';
 
 export const KEEP_DAYS=45;
 export const MAX_FILES=50_000;
@@ -142,7 +143,9 @@ export async function* boundedLines(stream,maxBytes=MAX_LINE_BYTES) {
 
 async function driftFromFile(file,options) {
   const parser=driftParser(options);
-  for await(const line of boundedLines(fs.createReadStream(file)))parser.push(line);
+  // A .jsonl.zst transcript is read whole through the shared stream reader, which drops an oversized line the same way.
+  if(isCompressed(file))await readLines(file,{raw:true,maxLineBytes:MAX_LINE_BYTES,big:()=>{}},line=>parser.push(line.toString('utf8').replace(/\r$/,'')));
+  else for await(const line of boundedLines(fs.createReadStream(file)))parser.push(line);
   return parser.finish();
 }
 
@@ -180,7 +183,7 @@ async function walk(directory,found) {
     if(entry.isSymbolicLink())continue;
     const full=path.join(directory,entry.name);
     if(entry.isDirectory())await walk(full,found);
-    else if(entry.isFile() && entry.name.endsWith('.jsonl')) {
+    else if(entry.isFile() && isTranscript(entry.name)) {
       if(found.length>=MAX_FILES)throw Error('too many transcript files');
       found.push(full);
     }

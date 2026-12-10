@@ -6,6 +6,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import zlib from 'node:zlib';
+import {fileURLToPath} from 'node:url';
 
 const [timeZone='UTC',daysText='8',cutoffText='',homeArg='']=process.argv.slice(2);
 const cutoff=cutoffText?Date.parse(cutoffText):Date.now();
@@ -31,14 +33,28 @@ function add(days,date,total,cache) {
   row.total+=total;row.cacheRead+=cache;row.other+=total-cache;
 }
 
+// A finished log may be saved as .jsonl.zst. This script runs alone over ssh, so it cannot use the readers'
+// stream reader and decompresses in one call, capped like them. Without zstd it stops rather than count less.
+const MAX_ZST_BYTES=4*1024*1024*1024;
+// The lines of a log, as split('\n') gives them. A large log cannot become one string, so each line is
+// converted on its own.
+export function* splitLines(bytes) {
+  let start=0;
+  for(let end;(end=bytes.indexOf(10,start))!==-1;start=end+1)yield bytes.subarray(start,end).toString('utf8');
+  yield bytes.subarray(start).toString('utf8');
+}
 function lines(file) {
-  try {return fs.readFileSync(file,'utf8').split('\n');}catch {return [];}
+  let bytes;
+  try {bytes=fs.readFileSync(file);}catch {return [];}
+  if(!file.endsWith('.zst'))return splitLines(bytes);
+  if(typeof zlib.zstdDecompressSync!=='function')throw Error('Reading .jsonl.zst needs Node 22.15 or later');
+  return splitLines(zlib.zstdDecompressSync(bytes,{maxOutputLength:MAX_ZST_BYTES}));
 }
 
 function claude() {
   const days={};
   const seen=new Set();
-  for(const file of files(path.join(home,'.claude','projects'),/\.jsonl$/)) {
+  for(const file of files(path.join(home,'.claude','projects'),/\.jsonl(\.zst)?$/)) {
     for(const line of lines(file)) {
       if(!line.includes('"usage"'))continue;
       let event;try {event=JSON.parse(line);}catch {continue;}
@@ -57,27 +73,47 @@ function claude() {
   return days;
 }
 
+// Codex's request ledger (token_usage_record) has one line per billed request, compaction included, which the
+// running totals never show. From a log's first record on, its running totals are not counted, and a record
+// repeated in another log, as a fork's copy, counts once.
 function codex() {
   const days={};
+  const records=new Set();
   const root=process.env.CODEX_HOME||path.join(home,'.codex');
+  const inWindow=at=>at>=since && at<=cutoff;
   for(const folder of ['sessions','archived_sessions']) {
-    for(const file of files(path.join(root,folder),/^rollout-.*\.jsonl$/)) {
-      let last=null;
+    for(const file of files(path.join(root,folder),/^rollout-.*\.jsonl(\.zst)?$/)) {
+      let last=null,start=Infinity;
+      const snapshots=[],ledger=[];
       for(const line of lines(file)) {
-        if(!line.includes('"token_count"'))continue;
+        if(!line.includes('"token_count"') && !line.includes('"token_usage_record"'))continue;
         let event;try {event=JSON.parse(line);}catch {continue;}
+        const at=Date.parse(event.timestamp);
+        if(event?.type==='token_usage_record') {
+          const id=event.payload?.response_id,usage=event.payload?.usage;
+          if(typeof id!=='string' || !usage)continue;
+          start=Math.min(start,at);
+          ledger.push({at,id,total:usage.total_tokens??0,cache:usage.cached_input_tokens??0});
+          continue;
+        }
         const total=event?.payload?.info?.total_token_usage;
         if(event?.payload?.type!=='token_count' || !total)continue;
-        const at=Date.parse(event.timestamp);
         const now={total:total.total_tokens??0,cache:total.cached_input_tokens??0};
-        if(last && now.total>=last.total && at>=since && at<=cutoff)
-          add(days,dateOf(at),now.total-last.total,now.cache-last.cache);
-        else if(!last && at>=since && at<=cutoff) add(days,dateOf(at),now.total,now.cache);
+        if(last && now.total>=last.total && inWindow(at))snapshots.push({at,total:now.total-last.total,cache:now.cache-last.cache});
+        else if(!last && inWindow(at))snapshots.push({at,...now});
         if(at<=cutoff)last=now;
+      }
+      for(const {at,total,cache} of snapshots)if(at<start)add(days,dateOf(at),total,cache);
+      for(const {at,id,total,cache} of ledger) {
+        if(records.has(id))continue;
+        records.add(id);
+        if(inWindow(at))add(days,dateOf(at),total,cache);
       }
     }
   }
   return days;
 }
 
-console.log(JSON.stringify({platform:process.platform,timeZone,cutoff:new Date(cutoff).toISOString(),claude:claude(),codex:codex()}));
+// Run as a script, or fed on standard input, but not when a test imports splitLines.
+const main=process.argv[1]==='-'||(process.argv[1]&&fs.realpathSync(process.argv[1])===fs.realpathSync(fileURLToPath(import.meta.url)));
+if(main)console.log(JSON.stringify({platform:process.platform,timeZone,cutoff:new Date(cutoff).toISOString(),claude:claude(),codex:codex()}));

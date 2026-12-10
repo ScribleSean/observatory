@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {
-  DEFAULT_LIMITS,DEFAULT_SCAN_BYTES,EFFORTS,FIELDS,LineReader,PyTypeError,TIERS,ValueError,
+  DEFAULT_LIMITS,DEFAULT_SCAN_BYTES,DoesNotFit,EFFORTS,FIELDS,LineReader,PyTypeError,TIERS,ValueError,
   cpLen,get,has,inEfforts,isDict,isoformat,label,number,openForReading,parseIsoformat,pyDumps,pyEqual,
   pyLoads,pyLoadsBytes,sha256Hex,toolIdentifier,validEvent,
 } from './read-settings.mjs';
@@ -57,6 +57,14 @@ export function cacheEvent(event,cached=false) {
       values[key]=Object.fromEntries(FIELDS.map(field=>[field,number(has(source,field)?source[field]:field==='cache_write_input_tokens'?0:null)]));
     }
     safe={type:subtype,info:values};
+  } else if(kind==='token_usage_record') {
+    let identity=get(payload,'response_id');
+    const source=get(payload,'usage');
+    if(typeof identity!=='string'||!identity||!isDict(source))return null;
+    if(cached) {
+      if(!HEX64.test(identity))return null;
+    } else identity=sha256Hex(identity);
+    safe={response_id:identity,usage:Object.fromEntries(FIELDS.map(field=>[field,number(has(source,field)?source[field]:field==='cache_write_input_tokens'?0:null)]))};
   } else if(kind==='response_item'&&(subtype==='function_call'||subtype==='custom_tool_call')) {
     let identity=get(payload,'call_id');
     if(typeof identity!=='string')return null;
@@ -190,20 +198,23 @@ export class SettingsCache {
   static signature(info) {
     // Windows path stat may report creation time as ctime while fstat reports
     // change time. Do not compare these different fields across APIs.
-    const values=[2,String(info.dev),String(info.ino),Number(info.size),String(info.mtimeNs)];
+    // Version 3 entries hold request ledger records, so an entry saved before them is read again.
+    const values=[3,String(info.dev),String(info.ino),Number(info.size),String(info.mtimeNs)];
     if(!windows)values.push(String(info.ctimeNs));
     return pyDumps(values);
   }
 
-  events(file,expected) {
+  // The saved events of a file whose signature still matches, or events null when the file must be read.
+  // A file that changed since collect saw it marks the cache pending and gives no events.
+  lookup(file,expected) {
     this.readBudget?.check();
-    const {maxLineBytes,maxLines,maxRetainedBytes}=this.limits;
-    const key=sha256Hex('2\0'+String(file));
+    const {maxLines,maxRetainedBytes}=this.limits;
+    const key=sha256Hex('3\0'+String(file));
     this.used.add(key);
     const signature=SettingsCache.signature(expected);
     if(SettingsCache.signature(fs.statSync(file,{bigint:true}))!==signature) {
       this.pending=true;
-      return [];
+      return {key,signature,events:[]};
     }
     const row=this.db.prepare('SELECT signature, data FROM events WHERE key=?').get(key);
     if(row&&row.signature===signature) {
@@ -230,19 +241,82 @@ export class SettingsCache {
         }
         if(valid) {
           this.hits+=1;
-          return saved;
+          return {key,signature,events:saved};
         }
       }
     }
+    return {key,signature,events:null};
+  }
+
+  // Takes a file's size from the scan budget, or marks the cache pending when too little is left.
+  reserve(expected) {
     const size=Number(expected.size);
     if(size>this.remaining) {
       this.pending=true;
-      return [];
+      return false;
     }
     this.remaining-=size;
     this.scannedBytes+=size;
+    return true;
+  }
+
+  collector() {
     const events=[];
     let retained=0;
+    const keep=line=>{
+      const safe=safeLine(line);
+      if(safe===null)return;
+      retained+=pyDumps(safe).length;
+      if(retained>this.limits.maxRetainedBytes)throw new ValueError('Private event cache entry limit');
+      events.push(safe);
+    };
+    return {events,keep};
+  }
+
+  // A compressed rollout is decompressed by read only when no events are saved for its signature. Its
+  // decompressed bytes take the place of a plain file's size in the scan budget, and read stops before it
+  // passes what is left of that or of the read budget. A rollout that does not fit ends this run's warming,
+  // and the next run starts with the rollouts already saved.
+  async compressedEvents(file,expected,read) {
+    const found=this.lookup(file,expected);
+    if(found.events!==null)return found.events;
+    const budget=this.readBudget;
+    const allowed=Math.min(this.remaining,budget?budget.limits.maxTotalBytes-budget.bytes:Infinity);
+    if(allowed<=0) {
+      this.pending=true;
+      return [];
+    }
+    let lines,bytes;
+    try {({lines,bytes}=await read(allowed));}
+    catch(error) {
+      if(!(error instanceof DoesNotFit))throw error;
+      this.pending=true;
+      this.remaining=0;
+      return [];
+    }
+    this.remaining-=bytes;
+    this.scannedBytes+=bytes;
+    if(SettingsCache.signature(fs.statSync(file,{bigint:true}))!==found.signature) {
+      this.pending=true;
+      return [];
+    }
+    const {events,keep}=this.collector();
+    for(const line of lines) {
+      this.readBudget?.check();
+      keep(line);
+    }
+    this.store(found.key,found.signature,events);
+    return events;
+  }
+
+  events(file,expected) {
+    const found=this.lookup(file,expected);
+    if(found.events!==null)return found.events;
+    const {key,signature}=found;
+    if(!this.reserve(expected))return [];
+    const {maxLineBytes}=this.limits;
+    const size=Number(expected.size);
+    const {events,keep}=this.collector();
     const fd=openForReading(file);
     try {
       if(SettingsCache.signature(fs.fstatSync(fd,{bigint:true}))!==signature) {
@@ -262,21 +336,20 @@ export class SettingsCache {
           skipping=line.at(-1)!==10;
           continue;
         }
-        const safe=safeLine(line);
-        if(safe!==null) {
-          retained+=pyDumps(safe).length;
-          if(retained>maxRetainedBytes)throw new ValueError('Private event cache entry limit');
-          events.push(safe);
-        }
+        keep(line);
       }
       if(remaining||SettingsCache.signature(fs.fstatSync(fd,{bigint:true}))!==signature) {
         this.pending=true;
         return [];
       }
     } finally {fs.closeSync(fd);}
+    this.store(key,signature,events);
+    return events;
+  }
+
+  store(key,signature,events) {
     this.db.prepare('INSERT INTO events VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET signature=excluded.signature, data=excluded.data')
       .run(key,signature,pyDumps(events));
-    return events;
   }
 
   close({completed=false}={}) {

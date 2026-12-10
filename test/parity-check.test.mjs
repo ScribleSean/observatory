@@ -140,3 +140,60 @@ test('one computer in the combined file, or an old own snapshot, fails',{skip:ma
   const stale=await check(path.join(folder,'stale'),combined=>{combined.devices[1].collectedAt=new Date(now-3*3600000).toISOString();});
   assert.match(stale.results['both computers fresh'].detail,/Windows/);
 }));
+
+const zlib=(await import('node:zlib')).default;
+test('the raw token counter reads compressed .jsonl.zst logs the same as plain ones',{skip:typeof zlib.zstdCompressSync!=='function' && 'this Node has no zstd'},()=>withTemp(async home=>{
+  const at=new Date(now-3600000).toISOString();
+  const claude=path.join(home,'.claude','projects','fixture'),codex=path.join(home,'.codex','sessions','2026','12','01');
+  await mkdir(claude,{recursive:true});await mkdir(codex,{recursive:true});
+  const usage={input_tokens:10,cache_read_input_tokens:200,cache_creation_input_tokens:30,output_tokens:4};
+  const total=(input,cached,output)=>({input_tokens:input,cached_input_tokens:cached,output_tokens:output,total_tokens:input+output});
+  const files={[path.join(claude,'session.jsonl')]:[{type:'assistant',timestamp:at,requestId:'r1',message:{id:'m1',usage}}],
+    [path.join(codex,'rollout-2026-12-01T10-00-00-0199eeee-0000-7000-8000-000000000001.jsonl')]:[
+      {type:'event_msg',timestamp:at,payload:{type:'token_count',info:{total_token_usage:total(100,60,10)}}},
+      {type:'event_msg',timestamp:at,payload:{type:'token_count',info:{total_token_usage:total(300,200,30)}}}]};
+  for(const [file,rows] of Object.entries(files))await writeFile(file,rows.map(row=>JSON.stringify(row)).join('\n')+'\n');
+  const {CODEX_HOME:_,...env}=process.env;
+  const count=async()=>JSON.parse((await run(process.execPath,[path.resolve('scripts/harness/raw-tokens.mjs'),'UTC','8',new Date(now).toISOString(),home],{env})).stdout);
+  const plain=await count();
+  assert.ok(Object.keys(plain.claude).length && Object.keys(plain.codex).length);
+  for(const file of Object.keys(files)) {
+    await writeFile(`${file}.zst`,zlib.zstdCompressSync(await readFile(file)));
+    await rm(file);
+  }
+  assert.deepEqual(await count(),plain);
+}));
+
+test('the raw token counter splits a log into lines without making it one string',async()=>{
+  const {splitLines}=await import('../scripts/harness/raw-tokens.mjs');
+  assert.equal(typeof splitLines,'function');
+  const buffer=Buffer.from('{"a":1}\n\n{"b":"é"}\nlast');
+  // A decompressed log over about 512 MB cannot become one string, so the whole buffer must never be converted.
+  buffer.toString=()=>{throw Object.assign(Error('Cannot create a string that long'),{code:'ERR_STRING_TOO_LONG'});};
+  assert.deepEqual([...splitLines(buffer)],['{"a":1}','','{"b":"é"}','last']);
+  assert.deepEqual([...splitLines(Buffer.from('one\n'))],['one','']);
+});
+
+test('the raw token counter counts the Codex request ledger from where it starts, compaction included',()=>withTemp(async home=>{
+  const at=offset=>new Date(now-3600000+offset*1000).toISOString();
+  const codex=path.join(home,'.codex','sessions','2026','12','01');
+  await mkdir(codex,{recursive:true});
+  const counts=(input,cached,output)=>({input_tokens:input,cached_input_tokens:cached,cache_write_input_tokens:0,output_tokens:output,reasoning_output_tokens:0,total_tokens:input+output});
+  const snapshot=(offset,total,last)=>({type:'event_msg',timestamp:at(offset),payload:{type:'token_count',info:{total_token_usage:counts(...total),last_token_usage:counts(...last)}}});
+  const record=(offset,id,values)=>({type:'token_usage_record',timestamp:at(offset),payload:{thread_id:'t',turn_id:'t',response_id:id,usage:counts(...values)}});
+  const write=(name,rows)=>writeFile(path.join(codex,name),rows.map(row=>JSON.stringify(row)).join('\n')+'\n');
+  await write('rollout-2026-12-01T10-00-00-0199eeee-0000-7000-8000-000000000001.jsonl',[
+    // Running totals only, before the ledger starts.
+    snapshot(1,[1000,800,50],[1000,800,50]),
+    // From here every request has a record, and its snapshot is not counted again.
+    record(2,'resp-1',[500,300,30]),snapshot(2,[1500,1100,80],[500,300,30]),
+    // A compaction request the running totals never show.
+    record(3,'resp-2',[4000,0,200])]);
+  // A fork that repeats a parent's record counts it once.
+  await write('rollout-2026-12-01T10-01-00-0199eeee-0000-7000-8000-000000000002.jsonl',[record(2,'resp-1',[500,300,30]),record(4,'resp-3',[100,0,10])]);
+  const {CODEX_HOME:_,...env}=process.env;
+  const result=JSON.parse((await run(process.execPath,[path.resolve('scripts/harness/raw-tokens.mjs'),'UTC','8',new Date(now).toISOString(),home],{env})).stdout);
+  const days=Object.values(result.codex);
+  assert.equal(days.reduce((n,day)=>n+day.total,0),1050+530+4200+110);
+  assert.equal(days.reduce((n,day)=>n+day.cacheRead,0),800+300);
+}));

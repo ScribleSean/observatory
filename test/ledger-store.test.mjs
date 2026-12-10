@@ -6,13 +6,13 @@ import {mkdir,readFile,readdir,stat,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {withFolder,testConfig} from './helpers.mjs';
 import {claudeAssistant,claudePrompt,claudeTitle,writeClaude,makeRepo,git} from './ledger-fixtures.mjs';
-import {openLedgerStore,historyPlan,datesToBuild,gapKnownFrom,applyTitlesSetting,writeHistory,historyRow,recheckOnMain,keepGrokDays,applyOnMain,rebuildFrom} from '../scripts/ledger-store.mjs';
+import {snapshotDay,openLedgerStore,historyPlan,datesToBuild,gapKnownFrom,applyTitlesSetting,writeHistory,historyRow,recheckOnMain,keepGrokDays,applyOnMain,rebuildFrom} from '../scripts/ledger-store.mjs';
 import {buildLedgerHistory,addDays} from '../scripts/ledger-history.mjs';
 import {readLedgerSources,claude,codex} from '../scripts/sources/index.mjs';
 import {memoryCache} from '../scripts/sources/parse-cache.mjs';
 import {buildSnapshot} from '../scripts/collect.mjs';
 import {serializeSnapshot} from '../scripts/snapshot-size.mjs';
-import {cleanLedgerHistory,REDERIVE_DAYS,SESSION_DAYS,ONMAIN_RECHECK_DAYS} from '../lib/r2-shape.mjs';
+import {cleanLedgerHistory,REDERIVE_DAYS,SESSION_DAYS,ONMAIN_RECHECK_DAYS,MAX_SESSION_MODELS} from '../lib/r2-shape.mjs';
 import {dayKey} from '../scripts/read-projects.mjs';
 import {TIME_ZONE} from '../lib/timezone.mjs';
 
@@ -298,3 +298,72 @@ test('a collection that fills a gap older than the transcripts kept marks the da
     assert.equal(days.find(day=>day.date===addDays(TODAY,-24)).apiUsd,0);
   } finally {db.close();}
 }));
+
+test('a backfill with more requests than a call can take as arguments still finds its first date',()=>{
+  // Spreading this many times into Math.min overflows the stack.
+  const many=200000,start=NOW-20*DAY;
+  const requests=Array.from({length:many},(_,index)=>({...opus(`r${index}`,start+index*1000)}));
+  const sessions=[{...record('big',start),requests}];
+  const dates=datesToBuild({today:TODAY,sessions,from:null,timeZone:TIME_ZONE});
+  assert.equal(dates[0],dayKey(start,TIME_ZONE));
+  assert.equal(gapKnownFrom({today:TODAY,sessions,from:addDays(TODAY,-40),timeZone:TIME_ZONE}),dayKey(start,TIME_ZONE));
+});
+
+test('a tool backfilled by an older reader backfills once more after an upgrade, then not again',()=>withFolder(async folder=>{
+  const db=await openLedgerStore(folder);
+  try {
+    // A store written before the backfill marker carried a version.
+    db.prepare('INSERT INTO ledger_meta (key,value) VALUES (?,?),(?,?)').run('backfilled:codex','1','through:codex',TODAY);
+    assert.deepEqual(historyPlan(db,{tools:['codex'],now:NOW,timeZone:TIME_ZONE}).extra,{codex:{since:0,from:null,refill:true}});
+    writeHistory(db,{days:[],commits:[],backfilled:['codex'],refilled:['codex']});
+    assert.deepEqual(historyPlan(db,{tools:['codex'],now:NOW,timeZone:TIME_ZONE}).extra,{},'done once');
+  } finally {db.close();}
+}));
+
+test('a backfill run again replaces each day it reads in full and keeps a day whose transcripts are gone',()=>withFolder(async folder=>{
+  const db=await openLedgerStore(folder);
+  try {
+    const kept=addDays(TODAY,-40),grown=addDays(TODAY,-30);
+    const at=date=>Date.parse(`${date}T17:00:00Z`);
+    const build=sessions=>buildLedgerHistory({tools:[{source:codex,sessions,dates:[kept,grown]}],joined:{shipped:new Map(),unread:new Set()},timeZone:TIME_ZONE,titles:true});
+    writeHistory(db,{...build([record('a',at(kept)),record('b',at(kept)),record('c',at(grown))]),backfilled:['codex']});
+    // The new read finds one of the two sessions on the older day, and a second session on the other.
+    writeHistory(db,{...build([record('a',at(kept)),record('c',at(grown)),record('d',at(grown))]),backfilled:['codex'],refilled:['codex']});
+    const day=date=>JSON.parse(db.prepare('SELECT day FROM ledger_days WHERE tool=? AND date=?').get('codex',date).day);
+    assert.equal(day(kept).sessionCount,2,'fewer sessions read: the stored day stays');
+    assert.equal(day(grown).sessionCount,2,'replaced, not added to');
+    assert.equal(day(grown).tokens.output,4000);
+  } finally {db.close();}
+}));
+
+test('a day saved before each model total was kept gets it exactly from a one-model session, and a lower bound otherwise',()=>withFolder(async folder=>{
+  const db=await openLedgerStore(folder);
+  try {
+    const exact=addDays(TODAY,-40),mixed=addDays(TODAY,-39);
+    const at=date=>Date.parse(`${date}T17:00:00Z`);
+    const haiku=(key,when)=>({key,at:when,model:'claude-haiku-4-5',values:[100,0,0,300],agent:null});
+    const sessions=[record('a',at(exact)),record('b',at(mixed)),record('c',at(mixed),{requests:[opus('c-r',at(mixed)),haiku('c-h',at(mixed))]})];
+    writeHistory(db,{...buildLedgerHistory({tools:[{source:claude,sessions,dates:[exact,mixed]}],joined:{shipped:new Map(),unread:new Set()},timeZone:TIME_ZONE,titles:true}),backfilled:['claude']});
+    // Strip the field, as a day written by an older collector has it.
+    for(const row of db.prepare('SELECT date,day FROM ledger_days').all()) {
+      const day=JSON.parse(row.day);
+      for(const model of [...day.models,...day.sessions.flatMap(session=>session.models)])delete model.totalTokens;
+      db.prepare('UPDATE ledger_days SET day=? WHERE date=?').run(JSON.stringify(day),row.date);
+    }
+    const days=cleanLedgerHistory(historyRow(db,{host:'Mac',now:NOW,timeZone:TIME_ZONE,titles:true}),{titles:true}).days;
+    const model=(date,name)=>days.find(day=>day.date===date).models.find(row=>row.model===name);
+    assert.equal(model(exact,'claude-opus-5-5').totalTokens,13500,'one model in the session: its tokens are that model\'s');
+    assert.equal(model(mixed,'claude-opus-5-5').totalTokens,null);
+    assert.equal(model(mixed,'claude-opus-5-5').totalTokensAtLeast,13500+2000,'one session exact, the other its output');
+    assert.equal(model(mixed,'claude-haiku-4-5').totalTokensAtLeast,300);
+  } finally {db.close();}
+}));
+
+test('a session saved before model totals, with more models than are listed, folds the rest without NaN',()=>{
+  const models=Array.from({length:MAX_SESSION_MODELS+6},(_,index)=>({model:`claude-m${index}`,apiUsd:1,outputTokens:5}));
+  const day={date:'2026-10-01',tool:'claude',models,sessions:[{id:'s',tokens:{input:400,cacheRead:300,cacheWrite:200,output:100},models,kinds:[],ship:[]}],repos:[]};
+  const other=snapshotDay(day,{listSessions:true,titles:false,frozen:true}).sessions[0].models.at(-1);
+  assert.equal(other.model,'other');
+  assert.equal(other.totalTokens,null,'a lower bound, not a total');
+  assert.equal(other.totalTokensAtLeast,35);
+});

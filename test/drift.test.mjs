@@ -349,3 +349,30 @@ test('each reply counts the speed it ran at, and the latest profile names the bu
   const combined=combine([{host:'Mac',name:'Mac',snapshot:ownSnapshot('Mac',at,snapshot=>({...snapshot,modelDrift:[row]}))}],{now:at,generatedBy:'Mac'});
   assert.equal(latestProfile(combined.view.modelDrift.find(item=>item.host==='Mac')).speed,'fast');
 });
+
+const zlib=(await import('node:zlib')).default;
+const zstd=typeof zlib.zstdCompressSync==='function';
+test('a compressed .jsonl.zst transcript gives the same numbers as the plain one, and without zstd it is unavailable',{skip:!zstd && 'this Node has no zstd'},async()=>{
+  const home=await mkdtemp(path.join(tmpdir(),'drift-'));
+  try {
+    const folder=path.join(home,'.claude','projects','some-project');
+    await mkdir(path.join(folder,'session','subagents'),{recursive:true});
+    const now=new Date('2026-11-12T12:00:00Z');
+    const files={[path.join(folder,'session.jsonl')]:[user('2026-11-10T10:00:00Z'),reply('2026-11-10T10:00:05Z',{thinkingMs:4000}),
+      line({type:'user',timestamp:'2026-11-10T10:01:00Z',pad:'x'.repeat(5*1024*1024)}),retry('2026-11-10T10:02:00Z'),reply('2026-11-10T10:02:30Z',{id:'msg_2'})],
+    [path.join(folder,'session','subagents','agent-a1.jsonl')]:[user('2026-11-11T10:00:00Z'),reply('2026-11-11T10:00:09Z',{id:'msg_3',model:'claude-sonnet-5'})]};
+    for(const [file,rows] of Object.entries(files))await writeFile(file,rows.join('\n')+'\n');
+    const plain=await collectModelDrift(path.join(home,'.claude'),{timeZone:'UTC',now});
+    assert.equal(plain.status,'ok');
+    const {readFile}=await import('node:fs/promises');
+    for(const file of Object.keys(files)) {
+      await writeFile(`${file}.zst`,zlib.zstdCompressSync(await readFile(file)));
+      await rm(file);
+    }
+    assert.deepEqual(await collectModelDrift(path.join(home,'.claude'),{timeZone:'UTC',now}),plain);
+    const saved=Object.getOwnPropertyDescriptor(zlib,'createZstdDecompress');
+    Object.defineProperty(zlib,'createZstdDecompress',{...saved,value:undefined});
+    try {await assert.rejects(collectModelDrift(path.join(home,'.claude'),{timeZone:'UTC',now}),error=>error.reason==='node-zstd');}
+    finally {Object.defineProperty(zlib,'createZstdDecompress',saved);}
+  } finally {await rm(home,{recursive:true,force:true});}
+});

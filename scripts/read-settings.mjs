@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {SettingsCache} from './read-settings-cache.mjs';
+import {readLines,isCompressed,isTranscript} from './sources/jsonl.mjs';
 import {TIME_ZONE} from '../lib/timezone.mjs';
 
 export const MAX_FILES=100_000;
@@ -501,6 +502,14 @@ export function validEvent(event) {
 }
 
 const counters=source=>FIELDS.map(k=>number(has(source,k)?source[k]:k==='cache_write_input_tokens'?0:null));
+// One request's token row, or null when its counts do not add up.
+function tokenValues([input,cachedInput,cacheWrite,output,reasoning,total]) {
+  if([input,cachedInput,cacheWrite,output,reasoning,total].some(v=>v<0)||total===0)return null;
+  // Codex input includes cache reads and writes. Output includes reasoning.
+  const uncached=input-cachedInput-cacheWrite;
+  if(uncached<0||Math.abs(input+output-total)>1)return null;
+  return [uncached,cachedInput,cacheWrite,output,reasoning,total];
+}
 
 function runningTotal(event) {
   if(!validEvent(event))return null;
@@ -535,6 +544,7 @@ export function summarize(events,cutoff,{retained=null,seen=null,hourTotals=null
   let turnKey=null,turnKeyIdentity=null;
   const profiles=new Map(),tools=new Map();
   const seenCalls=new Set();
+  const adds=[];
   let started=false,copies=null;
   for(const event of events) {
     readBudget?.check();
@@ -601,6 +611,18 @@ export function summarize(events,cutoff,{retained=null,seen=null,hourTotals=null
         else tools.set(key,{date,category,tool,namespace,count:1});
       }
     }
+    // Codex's request ledger: one record per billed request, compaction included, which the running
+    // totals never show. From a rollout's first record on, its running totals are not counted.
+    if(get(event,'type')==='token_usage_record') {
+      const responseId=get(p,'response_id'),raw=get(p,'usage');
+      if(typeof responseId!=='string'||!responseId||!isDict(raw))continue;
+      const delta=counters(raw);
+      if(delta.some(isNone))continue;
+      const values=tokenValues(delta);
+      if(values===null)continue;
+      adds.push({utc,ledger:true,identity:`r:${responseId}`,date,hour:local.hour,model,effort,speed,values,atOrAfterCutoff});
+      continue;
+    }
     if(get(event,'type')!=='event_msg'||get(p,'type')!=='token_count')continue;
     const info=()=>{
       const value=pyOr(get(p,'info'),{});
@@ -620,24 +642,33 @@ export function summarize(events,cutoff,{retained=null,seen=null,hourTotals=null
       delta=counters(last);
       if(delta.some(isNone))continue;
     }
-    const [input,cachedInput,cacheWrite,output,reasoning,total]=delta;
-    if(delta.some(v=>v<0)||total===0)continue;
-    // Codex input includes cache reads and writes. Output includes reasoning.
-    const uncached=input-cachedInput-cacheWrite;
-    if(uncached<0||Math.abs(input+output-total)>1)continue;
+    const values=tokenValues(delta);
+    if(values===null)continue;
+    let identity=null;
     if(seen!==null&&!isNone(turnKey)) {
       if(turnKeyIdentity===null)throw new PyTypeError('unhashable type');
-      const identity=JSON.stringify([turnKeyIdentity,isoformat(stamp),model,effort,speed,current,delta]);
-      if(seen.has(identity))continue;
-      seen.add(identity);
+      identity=JSON.stringify([turnKeyIdentity,isoformat(stamp),model,effort,speed,current,delta]);
     }
+    adds.push({utc,ledger:false,identity,date,hour:local.hour,model,effort,speed,values,atOrAfterCutoff});
+  }
+  // Running totals from before the first record, then the records, as scripts/sources/codex.mjs codexTurns.
+  // A fork that repeats a parent's record counts it once.
+  const start=adds.reduce((first,add)=>add.ledger&&add.utc!==null&&add.utc<first?add.utc:first,Infinity);
+  const ledgerSeen=seen??new Set();
+  for(const add of adds) {
+    if(!add.ledger&&start!==Infinity&&!(add.utc<start))continue;
+    const once=add.ledger?ledgerSeen:seen;
+    if(once!==null&&add.identity!==null) {
+      if(once.has(add.identity))continue;
+      once.add(add.identity);
+    }
+    const {date,model,effort,speed,values}=add;
     if(hourTotals!==null) {
       if(!hourTotals.has(date))hourTotals.set(date,Array(24).fill(0));
-      hourTotals.get(date)[local.hour]+=total;
+      hourTotals.get(date)[add.hour]+=values[5];
     }
     const key=JSON.stringify([date,model,effort,speed]);
-    const destinations=[...(retained!==null?[retained]:[]),...(atOrAfterCutoff()?[profiles]:[])];
-    const values=[uncached,cachedInput,cacheWrite,output,reasoning,total];
+    const destinations=[...(retained!==null?[retained]:[]),...(add.atOrAfterCutoff()?[profiles]:[])];
     for(const destination of destinations) {
       if(!destination.has(key))destination.set(key,{date,model,effort,speed,inputTokens:0,cacheReadTokens:0,cacheCreationTokens:0,outputTokens:0,reasoningOutputTokens:0,totalTokens:0});
       const row=destination.get(key);
@@ -689,6 +720,76 @@ export function openForReading(file) {
   return fd;
 }
 
+// Codex compresses a finished rollout to .jsonl.zst. A compressed file has no offsets, so it is read whole.
+// collectSettings first reads only the first line of each one, for its thread and lineage. A rollout whose
+// events are needed is decompressed later, one at a time, and only when a cache has no events for it.
+// The markers are quoted JSON strings, so "function_call" does not match a function_call_output line,
+// which holds a tool's output and is most of a rollout.
+const KEEP=['session_meta','turn_context','token_count','token_usage_record','function_call','custom_tool_call','thread_settings_applied'].map(text=>Buffer.from(`"${text}"`));
+export const keepsLine=line=>KEEP.some(marker=>line.indexOf(marker)>=0);
+export const compressed=file=>isCompressed(windows?file.toLowerCase():file);
+class Enough extends Error {}
+// A rollout that would decompress past the bytes allowed for it, so it is left for a later run.
+export class DoesNotFit extends Error {}
+// collect charges this first line to the read budget, as it does for a plain log.
+async function firstLine(file,limits) {
+  const info=fs.statSync(file,{bigint:true});
+  let first=Buffer.alloc(0),long=false;
+  try {
+    await readLines(file,{raw:true,maxLineBytes:limits.maxLineBytes,big:()=>{long=true;throw new Enough();}},line=>{
+      first=Buffer.from(line);long=line.length+1>limits.firstLineBytes;
+      throw new Enough();
+    });
+  } catch(error) {if(!(error instanceof Enough))throw error;}
+  return {info,first,long};
+}
+// Decompresses a rollout whole and gives its first line, the lines this reader uses and the bytes it
+// decompressed. Each decompressed line is charged here once. A line over maxLineBytes is skipped, as in a
+// plain file, and charged at least that much. Past allowed bytes, or the read budget's line limit, it stops
+// with DoesNotFit before charging more.
+export async function compressedLines(file,limits,readBudget,allowed=Infinity) {
+  const lines=[];
+  let index=0,bytes=0;
+  const charge=length=>{
+    if(bytes+length>allowed||readBudget.lines+1>limits.maxLines&&allowed!==Infinity)throw new DoesNotFit();
+    bytes+=length;
+    readBudget.charge(length);
+  };
+  const big=()=>{charge(limits.maxLineBytes+1);index+=1;};
+  await readLines(file,{raw:true,maxLineBytes:limits.maxLineBytes,big},line=>{
+    charge(line.length+1);
+    if(index++===0||keepsLine(line))lines.push(Buffer.from(line));
+  });
+  return {lines,bytes};
+}
+const parentsOf=payload=>[payload.forked_from_id,payload.parent_thread_id].filter(id=>typeof id==='string'&&id);
+// Every compressed rollout is read whole, as a plain log is. With a cache, an old one is decompressed once
+// and then served by its signature, and a cold set larger than the scan budget warms over several runs.
+async function unpack(root,limits,readBudget) {
+  const unpacked=new Map();
+  for(const file of candidateFiles(root,limits,readBudget)) {
+    if(fs.lstatSync(file).isSymbolicLink()||!within(realpath(file),root)||!compressed(file))continue;
+    readBudget.check();
+    unpacked.set(file,await firstLine(file,limits));
+  }
+  return unpacked;
+}
+export function unpackedLines(unpacked,file) {
+  const entry=unpacked?.get(file);
+  if(!entry)throw new ValueError('Compressed Codex log changed while reading');
+  return entry;
+}
+
+function* lineRows(lines,readBudget) {
+  for(const line of lines) {
+    readBudget.check();
+    let row;
+    try {row=pyLoads(decodeUtf8(line));}
+    catch(error) {if(error instanceof ValueError)continue;throw error;}
+    if(isDict(row))yield row;
+  }
+}
+
 function* fileEvents(file,readBudget,limits) {
   const fd=openForReading(file);
   try {
@@ -711,34 +812,53 @@ function* fileEvents(file,readBudget,limits) {
   } finally {fs.closeSync(fd);}
 }
 
-function summarizeSessions(sessions,cutoff,cache,lineages,readBudget,limits) {
+// A compressed rollout is decompressed only here, one at a time, and its lines are let go once summarized.
+async function summarizeSessions(sessions,cutoff,cache,lineages,readBudget,limits,unpacked) {
   const profiles=new Map(),tools=new Map(),retained=new Map(),seen=new Map(),hourTotals=new Map();
   const events=identity=>{
     const {file,info}=sessions.get(identity);
     return cache?cache.events(file,info):fileEvents(file,readBudget,limits);
+  };
+  const load=async identity=>{
+    const {file,info}=sessions.get(identity);
+    if(!compressed(file))return events(identity);
+    unpackedLines(unpacked,file);  // a rollout that appeared after unpack is refused
+    const read=allowed=>compressedLines(file,limits,readBudget,allowed);
+    return cache?cache.compressedEvents(file,info,read):lineRows((await read()).lines,readBudget);
   };
   const byHash=cache?new Map([...sessions.keys()].map(identity=>[sha256Hex(identity),identity])):null;
   const totals=new Map();
   const copiedTotals=id=>{
     const identity=typeof id!=='string'?null:byHash?byHash.get(id):sessions.has(id)?id:null;
     if(identity===null||identity===undefined)throw new ValueError('Forked Codex log without its parent; complete report unavailable');
-    if(!totals.has(identity)) {
-      const found={totals:new Set(),calls:new Set()};
-      for(const event of events(identity)) {
-        readBudget?.check();
-        const current=runningTotal(event);
-        if(current!==null)found.totals.add(JSON.stringify(current));
-        const callId=toolCallId(event);
-        if(callId!==null)found.calls.add(callId);
-      }
-      totals.set(identity,found);
-    }
+    // A compressed parent's totals are read before summarize starts. A parent the fork does not name
+    // cannot say which turns were copied, so the report is Unknown.
+    const {file}=sessions.get(identity);
+    if(compressed(file)&&!totals.has(identity))throw new ValueError('Forked Codex log without its parent; complete report unavailable');
+    if(!totals.has(identity))totals.set(identity,totalsOf(events(identity)));
     return totals.get(identity);
+  };
+  const totalsOf=list=>{
+    const found={totals:new Set(),calls:new Set()};
+    for(const event of list) {
+      readBudget?.check();
+      const current=runningTotal(event);
+      if(current!==null)found.totals.add(JSON.stringify(current));
+      const callId=toolCallId(event);
+      if(callId!==null)found.calls.add(callId);
+    }
+    return found;
   };
   for(const identity of [...sessions.keys()].sort(compareText)) {
     const root=lineages.get(identity);
     if(!seen.has(root))seen.set(root,new Set());
-    const [rows,calls]=summarize(events(identity),cutoff,{retained,seen:seen.get(root),hourTotals,readBudget,copiedTotals});
+    // summarize asks for a parent's totals as it goes, so a compressed parent is read before it starts.
+    for(const parent of sessions.get(identity).parents) {
+      const saved=sessions.get(parent);
+      if(saved&&!totals.has(parent)&&compressed(saved.file))
+        totals.set(parent,totalsOf(await load(parent)));
+    }
+    const [rows,calls]=summarize(await load(identity),cutoff,{retained,seen:seen.get(root),hourTotals,readBudget,copiedTotals});
     for(const row of rows) {
       const key=JSON.stringify([row.date,row.model,row.effort,row.speed]);
       if(!profiles.has(key))profiles.set(key,row);
@@ -766,7 +886,7 @@ function listDirectory(directory) {
   finally {handle.closeSync();}
   return entries;
 }
-// Path.rglob('*.jsonl') from Python 3.9: files of a folder, then its real subfolders.
+// Path.rglob('*.jsonl') from Python 3.9, and *.jsonl.zst: files of a folder, then its real subfolders.
 function* sessionFiles(start) {
   try {if(!fs.statSync(start).isDirectory())return;}
   catch {return;}
@@ -776,7 +896,7 @@ function* sessionFiles(start) {
     catch(error) {if(permissionDenied(error))return;throw error;}
     for(const entry of entries) {
       const name=windows?entry.name.toLowerCase():entry.name;
-      if(name.endsWith('.jsonl'))yield path.join(directory,entry.name);
+      if(isTranscript(name))yield path.join(directory,entry.name);
     }
     for(const entry of entries)if(entry.isDirectory())yield* walk(path.join(directory,entry.name));
   }
@@ -788,12 +908,7 @@ function within(file,root) {
   return fold(file).startsWith(fold(base));
 }
 
-function collect(folder,options,{retryCache=true,cacheBudget=null,readBudget=null}={}) {
-  const {limits,now,cacheDirectory,cacheScanBudget,cacheClass}=options;
-  readBudget??=new ReadBudget({limits,clock:options.clock});
-  readBudget.check();
-  const root=realpath(folder);
-  const cutoff=BigInt((now??new Date()).getTime())*1000n-8n*86400n*1000000n;
+function candidateFiles(root,limits,readBudget) {
   const candidates=[];
   for(const name of ['sessions','archived_sessions']) {
     for(const file of sessionFiles(path.join(root,name))) {
@@ -802,6 +917,23 @@ function collect(folder,options,{retryCache=true,cacheBudget=null,readBudget=nul
       if(candidates.length>limits.maxFiles)throw new ValueError('Too many files');
     }
   }
+  return candidates;
+}
+// Two copies of one thread: a plain and a compressed one are told apart by age, since Codex compresses a
+// finished rollout and can leave the older plain copy behind. Two of a kind keep the larger, as before.
+function better(next,saved) {
+  if(compressed(next.file)!==compressed(saved.file))
+    return next.info.mtimeNs>saved.info.mtimeNs||(next.info.mtimeNs===saved.info.mtimeNs&&compressed(next.file));
+  return next.info.size>saved.info.size;
+}
+
+async function collect(folder,options,{retryCache=true,cacheBudget=null,readBudget=null}={}) {
+  const {limits,now,cacheDirectory,cacheScanBudget,cacheClass,unpacked}=options;
+  readBudget??=new ReadBudget({limits,clock:options.clock});
+  readBudget.check();
+  const root=realpath(folder);
+  const cutoff=BigInt((now??new Date()).getTime())*1000n-8n*86400n*1000000n;
+  const candidates=candidateFiles(root,limits,readBudget);
   const sessions=new Map(),lineages=new Map(),selectedMetadata=new Map();
   const lineage=identity=>{
     if(!lineages.has(identity))lineages.set(identity,identity);
@@ -816,14 +948,18 @@ function collect(folder,options,{retryCache=true,cacheBudget=null,readBudget=nul
     if(fs.lstatSync(file).isSymbolicLink()||!within(realpath(file),root)) {
       continue;
     }
-    const info=fs.statSync(file,{bigint:true});
-    const fd=openForReading(file);
-    let first;
-    try {first=new LineReader(fd).readline(limits.firstLineBytes);}
-    finally {fs.closeSync(fd);}
+    let info,first,long;
+    if(compressed(file))({info,first,long}=unpackedLines(unpacked,file));
+    else {
+      info=fs.statSync(file,{bigint:true});
+      const fd=openForReading(file);
+      try {first=new LineReader(fd).readline(limits.firstLineBytes);}
+      finally {fs.closeSync(fd);}
+      long=first.length>=limits.firstLineBytes&&first.at(-1)!==10;
+    }
     readBudget.charge(first.length);
     let meta;
-    if(first.length>=limits.firstLineBytes&&first.at(-1)!==10) {
+    if(long) {
       meta={};
     } else {
       const text=decodeUtf8(first);
@@ -833,8 +969,8 @@ function collect(folder,options,{retryCache=true,cacheBudget=null,readBudget=nul
     const payload=isDict(meta)&&get(meta,'type')==='session_meta'?get(meta,'payload'):null;
     let identity=isDict(payload)?get(payload,'id'):null;
     identity=typeof identity==='string'&&identity?identity:file;
-    if(!sessions.has(identity)||info.size>sessions.get(identity).info.size) {
-      sessions.set(identity,{file,info});
+    if(!sessions.has(identity)||better({file,info},sessions.get(identity))) {
+      sessions.set(identity,{file,info,parents:isDict(payload)?parentsOf(payload):[]});
       selectedMetadata.set(identity,isDict(payload)?payload:{});
     }
   }
@@ -854,13 +990,13 @@ function collect(folder,options,{retryCache=true,cacheBudget=null,readBudget=nul
   let completed=false;
   let summary;
   try {
-    summary=summarizeSessions(sessions,cutoff,cache,new Map([...sessions.keys()].map(identity=>[identity,lineage(identity)])),readBudget,limits);
+    summary=await summarizeSessions(sessions,cutoff,cache,new Map([...sessions.keys()].map(identity=>[identity,lineage(identity)])),readBudget,limits,unpacked);
     completed=true;
   } finally {
     cache?.close({completed});
   }
   if(cache?.pending) {
-    if(retryCache&&cache.remaining>0)return collect(folder,options,{retryCache:false,cacheBudget:cache.remaining,readBudget});
+    if(retryCache&&cache.remaining>0)return await collect(folder,options,{retryCache:false,cacheBudget:cache.remaining,readBudget});
     throw new ValueError('Private Codex cache warming; complete report unavailable');
   }
   const {profiles,tools,retained,hourTotals}=summary;
@@ -875,5 +1011,8 @@ function collect(folder,options,{retryCache=true,cacheBudget=null,readBudget=nul
 
 export async function collectSettings(codexFolder,{cacheDirectory=null,now=new Date(),cacheScanBudget=null,
   limits={},clock,cacheClass=SettingsCache,readBudget=null}={}) {
-  return collect(codexFolder,{cacheDirectory,now,cacheScanBudget,limits:readerLimits(limits),clock,cacheClass},{readBudget});
+  limits=readerLimits(limits);
+  readBudget??=new ReadBudget({limits,clock});
+  const unpacked=await unpack(realpath(codexFolder),limits,readBudget);
+  return collect(codexFolder,{cacheDirectory,now,cacheScanBudget,limits,clock,cacheClass,unpacked},{readBudget});
 }

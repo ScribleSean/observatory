@@ -72,8 +72,9 @@ for(const failure of ['compiler','executable','plist','sign','verify','swap','ro
   }));
 }
 
-test('Node 22.13 or later is required, and 22.17 or later on Windows',()=>{
-  assert.equal(nodeSupported('22.13.0','darwin'),true);
+test('Node 22.15 or later is required, and 22.17 or later on Windows',()=>{
+  assert.equal(nodeSupported('22.15.0','darwin'),true);
+  assert.equal(nodeSupported('22.14.9','darwin'),false,'compressed logs need zstd, added in 22.15');
   assert.equal(nodeSupported('24.1.0','darwin'),true);
   assert.equal(nodeSupported('22.12.9','darwin'),false);
   assert.equal(nodeSupported('20.18.0','darwin'),false);
@@ -81,7 +82,7 @@ test('Node 22.13 or later is required, and 22.17 or later on Windows',()=>{
   assert.equal(nodeSupported('24.1.0','win32','1.51.0'),true);
   assert.equal(nodeSupported('22.16.0','win32','1.49.2'),false);
   assert.equal(nodeSupported('23.6.0','win32','1.49.2'),false);
-  assert.equal(minimumNode('darwin'),'22.13');
+  assert.equal(minimumNode('darwin'),'22.15');
   assert.equal(minimumNode('win32'),'22.17');
 });
 

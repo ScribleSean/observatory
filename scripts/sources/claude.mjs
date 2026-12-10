@@ -3,6 +3,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {claudeRequest} from './usage.mjs';
+import {isTranscript,transcriptBase} from './jsonl.mjs';
 import {FILE_TOOLS,addWrite,retryState,retryCall,retryResult,retryRuns,shellWrites,repositoryResolver} from './activity.mjs';
 import {workKind} from '../ledger-kinds.mjs';
 import {MAX_FILES,walkFiles,eachLimited,cleanTitle,parseWithCache,notePrompt} from './common.mjs';
@@ -14,7 +15,12 @@ const KEEP=['"type":"assistant"','"type":"user"','"type":"custom-title"','"type"
 // from its first and last 64 KB without parsing it.
 const RESULT_IDS=/"tool_use_id":"([^"]{1,128})"/g;
 
-export const STATE_VERSION=2;
+// 3: 1-hour cache writes and the fast tier.
+export const STATE_VERSION=3;
+// The ledger history reads every transcript again once when this changes (scripts/ledger-store.mjs historyPlan).
+// Bump it when the reader comes to see tokens it missed before, or a day keeps a new field, so days older
+// than the rebuild window are corrected. 2: compressed transcripts and each model's total tokens.
+export const BACKFILL_VERSION=2;
 
 function newState(agent) {
   return {agent,title:null,first:null,last:null,req:{},stop:null,lastRole:null,cwd:null,
@@ -47,8 +53,12 @@ export function claudeEvent(state,event,{resolve,home}) {
     else if(object(request)) {
       const prior=state.req[request.id];
       const agent=state.agent ?? (event.isSidechain===true && typeof event.agentId==='string'?event.agentId:null);
-      if(!prior || prior[2]+prior[3]+prior[4]+prior[5]<request.total)
-        state.req[request.id]=[prior?Math.min(prior[0],at):at,request.model,...request.values,agent];
+      const priorTotal=prior?prior[2]+prior[3]+prior[4]+prior[5]:-1;
+      if(priorTotal<request.total)
+        state.req[request.id]=[prior?Math.min(prior[0],at):at,request.model,...request.values,agent,request.cacheWrite1h,request.speed];
+      // A later chunk with the same counts may be the first to say how much was a 1-hour write, or that it ran fast.
+      else if(priorTotal===request.total)
+        state.req[request.id]=[...prior.slice(0,7),Math.min(prior[4],Math.max(prior[7] ?? 0,request.cacheWrite1h)),prior[8] ?? request.speed];
     }
     if(typeof event.message.stop_reason==='string')state.stop=event.message.stop_reason;
     state.lastRole='assistant';
@@ -101,7 +111,7 @@ const parseFile=(file,info,{cache,resolve,home,agent})=>parseWithCache(file,info
 // Every session with a file written at or after `since`, with its subagents.
 export async function readClaudeSessions(folder,{since,cache,home,platform=process.platform,deadline=Infinity,concurrency=8,maxFiles=MAX_FILES}) {
   const resolve=repositoryResolver(home,platform);
-  const files=await walkFiles(path.join(folder,'projects'),{since,match:name=>name.endsWith('.jsonl'),maxFiles});
+  const files=await walkFiles(path.join(folder,'projects'),{since,match:isTranscript,maxFiles});
   const sessions=new Map();
   const sessionOf=id=>{
     let row=sessions.get(id);
@@ -110,7 +120,7 @@ export async function readClaudeSessions(folder,{since,cache,home,platform=proce
   };
   await eachLimited(files,concurrency,deadline,async ({file,info})=>{
     const inSubagents=path.basename(path.dirname(file))==='subagents';
-    const name=path.basename(file,'.jsonl');
+    const name=transcriptBase(path.basename(file));
     if(inSubagents) {
       const owner=path.basename(path.dirname(path.dirname(file)));
       const agent=name.replace(/^agent-/,'');
@@ -133,8 +143,8 @@ export async function readClaudeSessions(folder,{since,cache,home,platform=proce
 function toRecord({id,main,agents},resolve) {
   const states=[...(main?[main]:[]),...agents.map(entry=>entry.state)];
   const requests=[];
-  for(const state of states)for(const [key,[at,model,input,cacheRead,cacheWrite,output,agent]] of Object.entries(state.req))
-    requests.push({key,at,model,values:[input,cacheRead,cacheWrite,output],agent});
+  for(const state of states)for(const [key,[at,model,input,cacheRead,cacheWrite,output,agent,cacheWrite1h=0,speed=null]] of Object.entries(state.req))
+    requests.push({key,at,model,values:[input,cacheRead,cacheWrite,output],agent,cacheWrite1h,speed});
   const agentRows=new Map(agents.map(entry=>[entry.agent,{key:entry.agent,kind:entry.kind}]));
   // Older transcripts kept subagent turns in the main file, marked by agentId. Their task is unknown.
   for(const request of requests)if(request.agent && !agentRows.has(request.agent))agentRows.set(request.agent,{key:request.agent,kind:'other'});

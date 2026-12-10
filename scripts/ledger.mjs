@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import {rates} from './api-estimate.mjs';
+import {prices,priceOn} from './price-table.mjs';
 import {LEDGER_TOP} from '../lib/ledger-shape.mjs';
 import {TIME_ZONE} from '../lib/timezone.mjs';
 import {dayKey} from './read-projects.mjs';
@@ -33,7 +34,18 @@ const MAX_REPOS=8;
 export const ledgerId=(tool,id)=>createHash('sha256').update(`${tool}:${id}`).digest('hex').slice(0,12);
 const iso=ms=>new Date(ms).toISOString();
 const rateOf=model=>Object.hasOwn(rates,model)?rates[model]:null;
-const priceAt=(model,values)=>{const rate=rateOf(model);return rate?values.reduce((sum,value,index)=>sum+value*rate[index],0)/1e6:null;};
+// A request's list price, at the price the table gives for the request's date. The part of its cache write
+// that was a 1-hour write is priced at the 1-hour rate when the table has one, and a fast request is multiplied
+// by the model's fast multiplier when it has one.
+const priceAt=(model,values,{at=null,cacheWrite1h=0,speed=null}={},timeZone=TIME_ZONE)=>{
+  if(!rateOf(model))return null;
+  const price=Number.isFinite(at)?priceOn(model,dayKey(at,timeZone)):prices.models[model];
+  const rate=[price.input,price.cachedInput,price.cacheWrite,price.output];
+  let usd=values.reduce((sum,value,index)=>sum+value*rate[index],0);
+  if(cacheWrite1h>0 && price.cacheWrite1h!==undefined)usd+=cacheWrite1h*(price.cacheWrite1h-rate[2]);
+  if(speed==='fast' && price.fastMultiplier!==undefined)usd*=price.fastMultiplier;
+  return usd/1e6;
+};
 // Sums that stay Unknown when any part is.
 export const knownSum=values=>values.some(value=>value===null)?null:values.reduce((a,b)=>a+b,0);
 export const round=value=>value===null?null:Math.round(value*1e6)/1e6;
@@ -53,15 +65,21 @@ export function smallModelOf(source) {
 }
 
 // Requests with each one's price, keeping only the largest copy of each request key across sessions
-// (a fork carries its parent's requests). A tie goes to the session that started first.
-export function priced(sessions) {
+// (a fork carries its parent's requests). A tie goes to the session that started first. A request is priced
+// on the day it is counted on in `timeZone`.
+export function priced(sessions,timeZone=TIME_ZONE) {
   const best=new Map();
   for(const session of sessions)for(const request of session.requests) {
     const total=request.values.reduce((a,b)=>a+b,0),prior=best.get(request.key);
     if(!prior || prior.total<total || (prior.total===total && (session.first ?? 0)<(prior.session.first ?? 0)))best.set(request.key,{total,session,request});
+    // Equal copies keep the 1-hour writes and fast tier that either one has.
+    if(prior && prior.total===total) {
+      const kept=best.get(request.key),other=kept.request===request?prior.request:request;
+      kept.request={...kept.request,cacheWrite1h:Math.max(kept.request.cacheWrite1h ?? 0,other.cacheWrite1h ?? 0),speed:kept.request.speed ?? other.speed ?? null};
+    }
   }
   const kept=new Map(sessions.map(session=>[session,[]]));
-  for(const {session,request} of best.values())kept.get(session).push({...request,usd:priceAt(request.model,request.values)});
+  for(const {session,request} of best.values())kept.get(session).push({...request,usd:priceAt(request.model,request.values,request,timeZone)});
   for(const list of kept.values())list.sort((a,b)=>a.at-b.at);
   return kept;
 }
@@ -229,7 +247,7 @@ export async function buildLedger({host,read,limits={},live=null,now=Date.now(),
   for(const {tool,periods} of plans) {
     const {source}=tool;
     if(tool.status!=='ok') {tools.push({tool:source.id,name:source.name,limitEngine:source.limitEngine,status:'unavailable',periods:[]});continue;}
-    const pricedRequests=priced(tool.sessions);
+    const pricedRequests=priced(tool.sessions,timeZone);
     const matched=liveMatches(source,tool.sessions,live);
     const smallModel=smallModelOf(source);
     const out=[];

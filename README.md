@@ -28,7 +28,7 @@ The screenshots use the fictional sample data from `npm run preview`.
 
 ## Install
 
-You need [Node.js](https://nodejs.org/) 22.13 or later on a Mac, or 22.17 or later on Windows. On a Mac, also run `xcode-select --install`. For screen time, install and run [ActivityWatch](https://activitywatch.net/).
+You need [Node.js](https://nodejs.org/) 22.15 or later on a Mac, or 22.17 or later on Windows. On a Mac, also run `xcode-select --install`. For screen time, install and run [ActivityWatch](https://activitywatch.net/).
 
 ```bash
 git clone https://github.com/ScribleSean/observatory.git

@@ -26,7 +26,8 @@ export const STARTUP_NAME='ObservatoryGlance';
 export const SERVICE_NAME='observatory.service';
 export const TIMER_NAME='observatory.timer';
 const OLD_EXECUTABLES={darwin:'WorkspaceObservatory',win32:'WorkspaceObservatory.exe'};
-const MIN_NODE=[22,13];
+// Reading compressed .jsonl.zst logs needs zstd in Node, added in 22.15.
+const MIN_NODE=[22,15];
 // libuv 1.49 (Node 22.13 to 22.16 and Node 23) reports device 0 for a Windows path but the
 // real volume for an open file, so every file identity check fails and readers stay unavailable.
 const MIN_NODE_WINDOWS=[22,17];

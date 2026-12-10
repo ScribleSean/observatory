@@ -517,3 +517,18 @@ test('my apps: time per label on labeled days, the change on last week, a value 
   const tower = v.buildScreenTime(snapshot, at('week', '2026-11-18', { devices: ['Windows'] }), { now: NOW }).myApps;
   assert.equal(tower.rules, false, 'a computer without rules has no my apps');
 });
+
+test('a day kept before per-model totals were saved gives each model a lower bound, not Unknown', () => {
+  const old = structuredClone(snapshot);
+  const mac = old.view.ledgerHistory.find(row => row.host === 'Mac');
+  const day = mac.days.findLast(day => day.status === 'ok' && day.frozen && day.models.some(part => /opus/.test(part.model)));
+  for (const part of day.models) delete part.totalTokens;
+  const tokens = v.buildTokens(old, at('last90', '2026-11-18', { devices: ['Mac'] }), { now: NOW });
+  assert.notEqual(tokens.total.value, null, 'the total is still known');
+  const opus = tokens.total.breakdowns.model.find(part => /Opus/.test(part.label));
+  assert.equal(opus.value, null);
+  assert.ok(opus.atLeast >= day.models.find(part => /opus/.test(part.model)).outputTokens);
+  assert.match(opus.text, /^at least /);
+  const row = v.buildOverview(old, at('last90', '2026-11-18', { devices: ['Mac'] }), { now: NOW }).agents.find(agent => agent.agent === opus.key);
+  assert.equal(row.tokens.atLeast.value, opus.atLeast);
+});

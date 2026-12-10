@@ -71,7 +71,8 @@ test('prototype property names are excluded', () => {
 
 test('Codex daybreak models have a public API price', () => {
   const row = { model: 'gpt-daybreak-blue-latest', inferred: false, inputTokens: 1e6, cacheReadTokens: 1e6, cacheCreationTokens: 0, outputTokens: 1e6, totalTokens: 3e6 };
-  assert.equal(estimate([row]).usd, 4 + 0.4 + 20);
+  // The current price (it changed on 2026-12-10, scripts/price-data.mjs).
+  assert.equal(estimate([row]).usd, 5 + 0.5 + 30);
   assert.equal(estimate([{ ...row, model: 'gpt-daybreak-red-latest' }]).usd, 12.5 + 1.25 + 75);
 });
 
@@ -82,4 +83,11 @@ test('Claude Opus 4.8 has a public API price, and a model with no public price s
   assert.equal(partial.usd, 5 + 0.5 + 6.25 + 25);
   assert.equal(partial.coveredTokens, 4e6);
   assert.equal(partial.excluded, 1);
+});
+
+test('a saved day is priced at the price of its own date, so a later price change does not reach back', () => {
+  const row = { model: 'gpt-5.6', inferred: false, inputTokens: 1e6, cacheReadTokens: 0, cacheCreationTokens: 0, outputTokens: 1e6, totalTokens: 2e6 };
+  assert.equal(estimate([row], { date: '2026-12-01' }).usd, 4 + 20, 'before the change');
+  assert.equal(estimate([row], { date: '2026-12-10' }).usd, 5 + 30, 'from the day of the change');
+  assert.equal(estimate([row]).usd, 5 + 30, 'with no date, the current price');
 });

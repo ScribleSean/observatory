@@ -25,7 +25,9 @@ export function parseCache(raw,version) {
       if(!entry)return null;
       // A different file id is a different file, whatever its size and time.
       if(entry.ino!==undefined && entry.ino!==null && ino!==undefined && entry.ino!==ino)return null;
-      if(entry.size===size && entry.mtimeMs===mtimeMs) {hits++;return {state:entry.state,offset:entry.offset,unchanged:true};}
+      // Unchanged and read to the end. A file read short of its end (a last line without a newline, read while
+      // the file was still being written) is resumed, so that line is read once the file is quiet.
+      if(entry.size===size && entry.mtimeMs===mtimeMs && entry.offset>=size) {hits++;return {state:entry.state,offset:entry.offset,unchanged:true};}
       if(size>=entry.size && mtimeMs>=entry.mtimeMs && entry.offset<=size) {resumed++;return {state:entry.state,offset:entry.offset,mark:entry.mark ?? null,unchanged:false};}
       return null;
     },

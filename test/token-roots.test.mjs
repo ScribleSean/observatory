@@ -241,3 +241,20 @@ test('the hub adds the Mac and the PC once each, with WSL counted on the PC',asy
   const pcClaude=combined.view.providerTokenSources.find(row=>row.host==='Windows');
   assert.deepEqual(pcClaude.roots,['Windows','WSL Fixture-1'],'provenance survives the combine step');
 }));
+
+test('the ledger reads WSL transcripts too, so the dashboard counts what the token readers count',async()=>withFolder(async folder=>{
+  const {readLedgerSources}=await import('../scripts/sources/index.mjs');
+  const {memoryCache}=await import('../scripts/sources/parse-cache.mjs');
+  const {own,find}=await pc(folder);
+  const read=roots=>readLedgerSources({config:pcConfig(folder),roots,env:{},since:now.getTime()-86400000,cache:memoryCache(),saveCache:false});
+  const tools=(await read([own,...await find(['Fixture-1'])])).tools;
+  const of=id=>tools.find(tool=>tool.source.id===id);
+  assert.equal(of('claude').status,'ok');
+  assert.deepEqual(of('claude').sessions.map(session=>session.id).sort((a,b)=>a.localeCompare(b)),['win-session','wsl-session']);
+  const claudeTokens=of('claude').sessions.flatMap(session=>session.requests).reduce((sum,request)=>sum+request.values.reduce((a,b)=>a+b,0),0);
+  assert.equal(claudeTokens,630);
+  assert.equal(of('codex').sessions.length,2);
+  // A WSL folder that exists but cannot be read makes that tool Unknown, never a smaller number.
+  const broken=(await read([own,{label:'WSL Fixture-1',unreadable:true}])).tools;
+  assert.equal(broken.find(tool=>tool.source.id==='claude').status,'unavailable');
+}));

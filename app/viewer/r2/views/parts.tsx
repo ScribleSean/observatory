@@ -89,7 +89,8 @@ type Span = 4 | 6 | 8 | 12;
 /** A span 4 column beside a span 8 block: its blocks share the spare height, so both bottoms meet. */
 export const Side = ({ children }: { children: ReactNode }) => <div className="side">{children}</div>;
 /** The span 4 blocks that close a view, in one row of equal parts, so no cell is left empty. */
-export const Tail = ({ children }: { children: ReactNode }) => <div className="tail">{children}</div>;
+/** The blocks that close a view, in one row, or with `rows` in rows of three. */
+export const Tail = ({ children, rows = false }: { children: ReactNode; rows?: boolean }) => <div className={rows ? 'tail rows' : 'tail'}>{children}</div>;
 
 export function Block({ span = 4, title, sub, right, foot, className = '', children, label }: {
   span?: Span; title?: ReactNode; sub?: ReactNode; right?: ReactNode; foot?: ReactNode; className?: string; children?: ReactNode; label?: string;
@@ -290,6 +291,20 @@ export function BarPlot({ columns, max, className = 'spend', unknownHeight = 14,
 }) {
   const [ref, size] = useSize<SVGSVGElement>();
   const [hovered, setHovered] = useState<string | null>(null);
+  // A tap picks a bar until another tap, there or elsewhere. The last pointer says whether a click was a tap.
+  const [picked, setPicked] = useState<string | null>(null);
+  const pointer = useRef('mouse'), hits = useRef<HTMLDivElement>(null);
+  const unpick = () => { columns.find(column => column.key === picked)?.hover?.onLeave(); setPicked(null); setHovered(null); };
+  useEffect(() => {
+    if (picked === null) return;
+    const away = (event: PointerEvent) => {
+      if (hits.current?.contains(event.target as Node)) return;
+      columns.find(column => column.key === picked)?.hover?.onLeave();
+      setPicked(null); setHovered(null);
+    };
+    document.addEventListener('pointerdown', away);
+    return () => document.removeEventListener('pointerdown', away);
+  }, [picked, columns]);
   const width = size?.width ?? PLOT.width, height = size?.height ?? PLOT.height;
   const { slot, barWidth, top, bars } = plotBoxes(columns.map(column => column.future ? [] : column.segments), max, { width, height, maxBar: size ? MAX_BAR_PX : MAX_BAR });
   // Round corners of CORNER_PX on screen. Before the plot is measured, one unit across and down is not one px.
@@ -321,16 +336,26 @@ export function BarPlot({ columns, max, className = 'spend', unknownHeight = 14,
                 {bars[index].map((bar, part) => <path key={part} className={`bar ${bar.className}`} d={barPath(bar, part === bars[index].length - 1 ? rx : 0, part === bars[index].length - 1 ? ry : 0)} />)}
               </g>)}
         </svg>
-        <div className="hits">
+        <div className="hits" ref={hits}>
           {columns.map((column, index) => {
             const reach = bars[index].length ? height - Math.min(...bars[index].map(bar => bar.y)) : isUnknown(column) ? unknownTall : 0;
             const text = allFit || column.peak ? labelOf(column) : '';
             const body = text ? <em className={column.peak ? 'peak' : undefined} style={{ bottom: `${n(100 * reach / height)}%` }}>{text}</em> : null;
             const name = `col${column.future || !column.button ? ' empty' : ''}${column.className ? ` ${column.className}` : ''}`;
-            const enter = () => { setHovered(column.key); column.hover?.onEnter(); }, leave = () => { setHovered(null); column.hover?.onLeave(); };
-            const read = column.future ? {} : { onMouseEnter: enter, onMouseLeave: leave, onFocus: enter, onBlur: leave };
+            const enter = () => { setHovered(column.key); column.hover?.onEnter(); };
+            const leave = () => { if (picked !== column.key) { setHovered(null); column.hover?.onLeave(); } };
+            const click = () => {
+              const action = tapAction(pointer.current, picked, column.key, Boolean(column.button));
+              pointer.current = 'mouse';
+              // Opening moves the range, and the chart may stay mounted with a bar of the same key, so nothing stays picked.
+              if (action === 'open') { setPicked(null); setHovered(null); column.hover?.onLeave(); column.button?.onClick(); }
+              else if (action === 'select') { setPicked(column.key); enter(); }
+              else if (action === 'clear') unpick();
+            };
+            const read = column.future ? {} : { onMouseEnter: enter, onMouseLeave: leave, onFocus: enter, onBlur: leave, onClick: click,
+              onPointerDown: (event: { pointerType: string }) => { pointer.current = event.pointerType; } };
             return column.button
-              ? <button key={column.key} type="button" className={name} aria-label={column.button.ariaLabel} title={column.title} onClick={column.button.onClick} {...read}>{body}</button>
+              ? <button key={column.key} type="button" className={name} aria-label={column.button.ariaLabel} title={column.title} {...read}>{body}</button>
               : <div key={column.key} className={name} title={column.title} role={column.title ? 'img' : undefined} aria-label={column.title} {...read}>{body}</div>;
           })}
         </div>
@@ -445,20 +470,31 @@ export function BarChart({ bands, labels, steps, read }: { bands: Band[]; labels
 export const labelSteps = (unit: PeriodLike['unit']) => unit === 'month' ? [1, 5, 10] : undefined;
 
 /** Columns of one series, grey unless `className` says otherwise, with a value scale and the value over each column. */
-export function Columns({ columns, format, hint, className, axis, steps }: {
-  columns: Column[]; format: (value: number | null) => string; hint?: string; className?: string; axis?: Axis; steps?: number[];
+export function Columns({ columns, format, noun = 'numbers', drill = null, onOpen, className, axis, steps }: {
+  columns: Column[]; format: (value: number | null) => string; noun?: string; className?: string; axis?: Axis; steps?: number[];
+  /** With `onOpen`, a click on a bar opens this range at the bar's first day. */
+  drill?: DrillUnit | null; onOpen?: (key: string) => void;
 }) {
+  const [shown, setShown] = useState<string | null>(null);
+  const opens = drill !== null && onOpen !== undefined ? drill : null;
+  const tip = (column: Column) => `${column.full}: ${format(column.value)}`;
+  const picked = columns.find(column => column.key === shown && !column.future);
   // zero-ok: column height scale only
   const top = Math.max(...columns.map(column => column.value ?? 0), 0);
   const peak = top > 0 ? columns.findIndex(column => column.value === top) : -1;
   return (
-    <BarChart read={hint} steps={steps} labels={columns.map(column => ({ key: column.key, label: column.label, brief: column.brief, now: column.now, n: column.n }))} bands={[{
+    <BarChart steps={steps} read={picked
+      ? <span style={{ color: 'var(--text)' }}><Either mouse={tip(picked)} touch={opens ? `${tip(picked)}. Tap again to open this ${opens}.` : tip(picked)} /></span>
+      : <Either {...barHint(opens, noun)} />} labels={columns.map(column => ({ key: column.key, label: column.label, brief: column.brief, now: column.now, n: column.n }))} bands={[{
       key: 'values', axis: axis ?? { format: value => format(value) }, className: 'spend',
       columns: columns.map((column, index) => ({
         key: column.key, future: column.future, peak: index === peak,
         segments: column.value === null ? null : [{ value: column.value, className: className ?? 'grey' }],
-        title: column.future ? undefined : `${column.full}: ${format(column.value)}`,
         label: column.value ? format(column.value) : undefined,
+        ...(column.future ? {} : {
+          hover: { onEnter: () => setShown(column.key), onLeave: () => setShown(null) },
+          ...(opens && onOpen ? { button: { onClick: () => onOpen(column.key), ariaLabel: `${tip(column)}. Open this ${opens}.` } } : { title: tip(column) }),
+        }),
       })),
     }]} />
   );
@@ -466,7 +502,7 @@ export function Columns({ columns, format, hint, className, axis, steps }: {
 
 export const numText = (num: Num | null | undefined) => num ? num.value === null ? UNKNOWN : num.text : UNKNOWN;
 
-type PeriodLike = { unit: 'day' | 'week' | 'month' | 'year' | 'all'; first: string; last: string; dates: string[] };
+type PeriodLike = { unit: 'day' | 'week' | 'month' | 'last90' | 'year' | 'all'; first: string; last: string; dates: string[] };
 
 /**
  * A bucket's short label under its column and its full name for the title. A part week says where it starts
@@ -474,7 +510,7 @@ type PeriodLike = { unit: 'day' | 'week' | 'month' | 'year' | 'all'; first: stri
  */
 export function bucketText(unit: PeriodLike['unit'], { key, dates, partial }: Bucket): { label: string; brief?: string; full: string } {
   if (unit === 'year') return { label: monthLabel(key), full: `${monthLabel(key)} ${key.slice(0, 4)}` };
-  if (unit === 'all') return partial
+  if (unit === 'all' || unit === 'last90') return partial
     ? { label: `${shortDate(dates[0])}+`, full: `${dateSpan(dates[0], dates.at(-1)!)}, part of a week` }
     : { label: shortDate(key), full: `Week of ${shortDate(key)}` };
   if (unit === 'month') return { label: String(Number(key.slice(8))), full: weekday(key, true) };
@@ -503,4 +539,30 @@ export function dayColumns(period: PeriodLike, values: Map<string, number | null
 }
 
 /** "per day", "per month" and so on, for a chart header. */
-export const bucketWord = (unit: PeriodLike['unit']) => ({ day: 'hour', week: 'day', month: 'day', year: 'month', all: 'week' })[unit];
+export const bucketWord = (unit: PeriodLike['unit']) => ({ day: 'hour', week: 'day', month: 'day', last90: 'week', year: 'month', all: 'week' })[unit];
+
+export type DrillUnit = 'day' | 'week' | 'month';
+/** The range a click on a bar opens: a week or month opens a day, a year a month, All and 90 days a week. A day does not open further. */
+export const drillUnit = (unit: PeriodLike['unit']): DrillUnit | null => unit === 'week' || unit === 'month' ? 'day' : unit === 'year' ? 'month' : unit === 'all' || unit === 'last90' ? 'week' : null;
+
+export type BarHint = { mouse: string; touch: string };
+/** What the chart's reading line says before a bar is picked, for a mouse and for touch. `noun` is what a bar's numbers are. */
+export const barHint = (drill: DrillUnit | null, noun: string): BarHint => drill
+  ? { mouse: `Click a bar to open that ${drill}`, touch: `Tap a bar for its ${noun}, tap again to open that ${drill}` }
+  : { mouse: `Hover a bar for its ${noun}`, touch: `Tap a bar for its ${noun}` };
+
+/** Both forms of a line. The stylesheet shows the touch form on a device that cannot hover. */
+export function Either({ mouse, touch }: BarHint) {
+  return <><span className="mouse">{mouse}</span><span className="touch">{touch}</span></>;
+}
+
+/**
+ * What a click on a bar does. A mouse, pen or key opens a bar that opens and does nothing else. A touch cannot
+ * hover, so its first tap picks the bar and shows its numbers, and a second tap on the same bar opens it, or puts
+ * the hint back when the bar opens nothing.
+ */
+export function tapAction(pointer: string, picked: string | null, key: string, opens: boolean): 'select' | 'open' | 'clear' | 'none' {
+  if (pointer !== 'touch') return opens ? 'open' : 'none';
+  if (picked !== key) return 'select';
+  return opens ? 'open' : 'clear';
+}

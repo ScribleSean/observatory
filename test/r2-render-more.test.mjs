@@ -21,11 +21,11 @@ const server = await createServer({ configFile: false, root, server: { middlewar
 after(() => server.close());
 const load = path => server.ssrLoadModule(path);
 const { LimitsBody, devicePoints } = await load('/app/viewer/r2/views/Limits.tsx');
-const { TokensBody, tokenKinds } = await load('/app/viewer/r2/views/Tokens.tsx');
+const { TokensBody } = await load('/app/viewer/r2/views/Tokens.tsx');
 const { ScreenTimeBody } = await load('/app/viewer/r2/views/ScreenTime.tsx');
 const { DriftBody, setupRows } = await load('/app/viewer/r2/views/Drift.tsx');
 const { SettingsBody, firstLedgerDate, COLLECT_EVERY_MINUTES } = await load('/app/viewer/r2/views/Settings.tsx');
-const { dayColumns, Columns, PLOT } = await load('/app/viewer/r2/views/parts.tsx');
+const { dayColumns, Columns, PLOT, barHint, tapAction, drillUnit } = await load('/app/viewer/r2/views/parts.tsx');
 
 const NOW = Date.parse('2026-11-18T15:00:00Z'), HOUR = 3600000;
 const combined = sampleR2Combined(NOW);
@@ -42,9 +42,10 @@ const periods = {
   week: { unit: 'week', first: '2026-11-16', last: '2026-11-18', dates: ['2026-11-16', '2026-11-17', '2026-11-18'], current: true, partial: true, label: 'Nov 16 to 22' },
   month: { unit: 'month', first: '2026-11-01', last: '2026-11-18', dates: Array.from({ length: 18 }, (_, i) => `2026-11-${String(i + 1).padStart(2, '0')}`), current: true, partial: true, label: 'November 2026' },
   year: { unit: 'year', first: '2026-01-01', last: '2026-11-18', dates: [], current: true, partial: true, label: '2026' },
+  last90: { unit: 'last90', first: '2026-08-21', last: '2026-11-18', dates: [], current: true, partial: false, label: 'Aug 21 to Nov 18' },
   all: { unit: 'all', first: '2026-07-22', last: '2026-11-18', dates: [], current: true, partial: false, label: 'All time' },
 };
-for (const unit of ['year', 'all']) for (let date = periods[unit].first; date <= '2026-11-18'; ) {
+for (const unit of ['year', 'last90', 'all']) for (let date = periods[unit].first; date <= '2026-11-18'; ) {
   periods[unit].dates.push(date);
   const next = new Date(`${date}T00:00:00Z`); next.setUTCDate(next.getUTCDate() + 1); date = next.toISOString().slice(0, 10);
 }
@@ -156,7 +157,9 @@ const tokensVM = (unit, selected, overrides = {}) => {
   const f = frame(unit, selected);
   return { frame: f,
     total: num(2_400_000_000, '2.40B', { unit: 'tokens', sumLabel: (selected ?? [1, 2]).length > 1 ? 'not deduplicated' : null,
-      breakdowns: { device: [part('Studio', 2e9, '2.00B'), part('Tower', 4e8, '400.0M')] } }),
+      breakdowns: { device: [part('Studio', 2e9, '2.00B'), part('Tower', 4e8, '400.0M')], tool: [part('Claude Code', 2e9, '2.00B'), part('Codex', 4e8, '400.0M')],
+        model: [part('Opus', 1.9e9, '1.90B'), part('gpt-6-astra', 4e8, '400.0M'), part('Haiku', 1e8, '100.0M')] } }),
+    byKind: [part('Cache read', 2.2e9, '2.20B'), part('Cache write', 1e8, '100.0M'), part('Output', 5e7, '50.0M'), part('Input', 5e7, '50.0M')],
     spend: num(812, '$812', { unit: 'usd', breakdowns: { model: [part('Opus 5.5', 600, '$600'), part('Sonnet 4', 212, '$212')], repo: [part('lantern', 500, '$500')], kind: [part('Build', 400, '$400')] } }),
     days: f.period.dates.map(date => ({ date, tokens: num(1e8, '100.0M'), spend: num(30, '$30.00') })), agents: [], repos: [], ...overrides };
 };
@@ -164,19 +167,75 @@ const tokensVM = (unit, selected, overrides = {}) => {
 test('Tokens renders for every range unit, and a sum across computers sits beside its parts as not deduplicated', () => {
   for (const unit of RANGE_UNITS) {
     const vm = tokensVM(unit);
-    const kinds = tokenKinds(view, vm.frame.scope, vm.frame.period.dates);
-    const markup = clean(html(createElement(TokensBody, { vm, kinds, now: NOW })), `Tokens ${unit}`);
-    assert.ok(markup.includes('All tokens') && markup.includes('Spend per million tokens'), unit);
+    const markup = clean(html(createElement(TokensBody, { vm, now: NOW })), `Tokens ${unit}`);
+    assert.ok(markup.includes('All tokens') && markup.includes('Spend per 1M tokens'), unit);
     assert.ok(markup.includes('Studio 2.00B, Tower 400.0M. Summed across computers, not deduplicated'), unit);
+    assert.ok(markup.includes('Tokens by tool') && markup.includes('Codex'), unit);
+    assert.ok(markup.includes('Tokens by model') && markup.includes('gpt-6-astra'), unit);
+    assert.ok(markup.includes('2.20B'), 'the cache read tile comes from the view model');
   }
-  const week = tokensVM('week');
-  assert.equal(tokenKinds(view, week.frame.scope, ['2026-11-09']).cacheRead, null, 'Tower could not read one day, so its kinds are Unknown');
+});
+
+test('Tokens shows a model with only a lower bound as at least that many tokens, not Unknown', () => {
+  const vm = tokensVM('last90');
+  vm.total.breakdowns.model = [{ ...part('Opus', null, 'at least 900.0M'), atLeast: 9e8 }, part('Haiku', 1e8, '100.0M')];
+  const markup = html(createElement(TokensBody, { vm, now: NOW }));
+  assert.ok(markup.includes('at least 900.0M'));
+});
+
+test('Tokens takes its kinds from the view model, so a kind with an unread day is Unknown, never a partial sum',()=>{
+  const vm = tokensVM('week', undefined, { byKind: [part('Cache read', null, 'Unknown'), part('Cache write', null, 'Unknown'), part('Output', null, 'Unknown'), part('Input', null, 'Unknown')] });
+  const markup = html(createElement(TokensBody, { vm, now: NOW }));
+  assert.ok(markup.includes('a day was not read'));
+  assert.ok(!markup.includes('2.20B'));
+});
+
+test('Tokens compares All tokens with the period before, and leaves out a tool list with one tool', () => {
+  const vm = tokensVM('last90', ['Studio'], { total: num(2_400_000_000, '2.40B', { unit: 'tokens', deltaText: '+12% vs the 90 days before',
+    breakdowns: { tool: [part('Claude Code', 2.4e9, '2.40B')], model: [part('Opus', 2.4e9, '2.40B')] } }) });
+  const markup = html(createElement(TokensBody, { vm, now: NOW }));
+  assert.ok(markup.includes('+12% vs the 90 days before'), 'the lead number carries its comparison');
+  assert.ok(!markup.includes('Tokens by tool'), 'one tool is not a list');
+  assert.ok(markup.includes('Tokens by model'));
+});
+
+test('a bar opens the range under it in Tokens, as on the Overview, and the hint has a touch form', () => {
+  const opened = [];
+  const at = unit => html(createElement(TokensBody, { vm: tokensVM(unit), now: NOW, open: range => opened.push(range) }));
+  const ninety = clean(at('last90'), 'Tokens 90 days');
+  assert.ok(ninety.includes('Open this week.'), 'a weekly bar is a button that opens its week');
+  assert.ok(ninety.includes('Click a bar to open that week') && ninety.includes('Tap a bar for its numbers, tap again to open that week'));
+  assert.ok(at('year').includes('Open this month.') && at('week').includes('Open this day.'));
+  assert.equal(at('week').split('Open this day.').length - 1, 3, 'in a week read to Wednesday, only the three days so far open');
+  const noOpen = html(createElement(TokensBody, { vm: tokensVM('last90'), now: NOW }));
+  assert.ok(!noOpen.includes('Open this week.') && noOpen.includes('Tap a bar for its numbers'), 'with nothing to open, a bar only shows its numbers');
+});
+
+test('the hourly screen time chart does not open anything, and says what a tap does', () => {
+  const markup = clean(html(createElement(ScreenTimeBody, { vm: screenVM('day'), spend: null, config: view.config, now: NOW, open: () => {} })), 'Screen time day');
+  assert.ok(!markup.includes('<button type="button" class="col'), 'no bar is a button');
+  assert.ok(markup.includes('Hover a bar for its minutes') && markup.includes('Tap a bar for its minutes'));
+  const week = html(createElement(ScreenTimeBody, { vm: screenVM('week'), spend: null, config: view.config, now: NOW, open: () => {} }));
+  assert.ok(week.includes('Open this day.') && week.includes('Tap a bar for its hours, tap again to open that day'));
+});
+
+test('a tap selects a bar first, a second tap opens it or clears it, and a click opens at once', () => {
+  assert.equal(tapAction('mouse', null, 'a', true), 'open');
+  assert.equal(tapAction('mouse', null, 'a', false), 'none');
+  assert.equal(tapAction('touch', null, 'a', true), 'select');
+  assert.equal(tapAction('touch', 'b', 'a', true), 'select');
+  assert.equal(tapAction('touch', 'a', 'a', true), 'open');
+  assert.equal(tapAction('touch', 'a', 'a', false), 'clear');
+  assert.equal(tapAction('pen', 'a', 'a', true), 'open', 'only a touch selects first');
+  assert.deepEqual(barHint('week', 'numbers'), { mouse: 'Click a bar to open that week', touch: 'Tap a bar for its numbers, tap again to open that week' });
+  assert.deepEqual(barHint(null, 'hours'), { mouse: 'Hover a bar for its hours', touch: 'Tap a bar for its hours' });
+  assert.deepEqual(['day', 'week', 'month', 'last90', 'year', 'all'].map(drillUnit), [null, 'day', 'day', 'week', 'month', 'week']);
 });
 
 test('Tokens shows Unknown for a stale computer alone today, and an empty state when nothing ran', () => {
-  const stale = clean(html(createElement(TokensBody, { vm: tokensVM('day', ['Windows']), kinds: { cacheRead: null, cacheWrite: null, output: null, input: null }, now: NOW })), 'Tokens stale');
+  const stale = clean(html(createElement(TokensBody, { vm: tokensVM('day', ['Windows']), now: NOW })), 'Tokens stale');
   assert.ok(stale.includes('<b>Unknown</b>') && stale.includes('Tower has not been read since'));
-  const empty = clean(html(createElement(TokensBody, { vm: tokensVM('week', ['Mac'], { total: num(0, '0', { unit: 'tokens' }) }), kinds: { cacheRead: 0, cacheWrite: 0, output: 0, input: 0 }, now: NOW })), 'Tokens empty');
+  const empty = clean(html(createElement(TokensBody, { vm: tokensVM('week', ['Mac'], { total: num(0, '0', { unit: 'tokens' }) }), now: NOW })), 'Tokens empty');
   assert.ok(empty.includes('No tokens') && empty.includes('Nothing ran in Nov 16 to 22'));
 });
 
