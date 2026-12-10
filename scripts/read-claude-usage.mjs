@@ -440,10 +440,10 @@ function addRecord(records, { key, instant, model, raw, values }) {
     records.set(key, current);
     return;
   }
-  if (!pyEqual(prior.raw, current.raw)) throw new Unavailable();
   const earliest = prior.instant <= current.instant ? prior.instant : current.instant;
-  // Streamed chunks of one request: the one with the larger total is kept, and on a tie the first, as
-  // scripts/sources/claude.mjs does. Counts that move in different directions are not a reason to drop the day.
+  // Streamed chunks of one request: the one with the larger total is kept, with its model, and on a tie the first, as
+  // scripts/sources/claude.mjs does. Counts that move in different directions, or chunks that name different models,
+  // are not a reason to drop the day.
   const sum = (values) => values.reduce((total, value) => total + value, 0);
   records.set(key, { ...(sum(current.values) > sum(prior.values) ? current : prior), instant: earliest });
 }

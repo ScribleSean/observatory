@@ -269,7 +269,7 @@ test('deduplicates copied logs, keeps separate identities, and retains old dates
     assert.equal(data.days[0].totalTokens, 21);
     assert.equal(data.days[0].date, '2023-12-31');
   }));
-test('fails closed for absent assistant usage, malformed identity, invalid counters, and incomparable snapshots', async () =>
+test('fails closed for absent assistant usage, malformed identity and invalid counters', async () =>
   fixture(async (root) => {
     const fresh = () => rm(path.join(root, 'projects'), { recursive: true });
     await log(root, 'empty.jsonl', '{}\n');
@@ -281,9 +281,6 @@ test('fails closed for absent assistant usage, malformed identity, invalid count
     assert.equal((await read(root)).status, 'unavailable');
     await fresh();
     await log(root, 'bad.jsonl', event('m', 'r', usage(2 ** 53, 0, 0, 1)));
-    assert.equal((await read(root)).status, 'unavailable');
-    await fresh();
-    await log(root, 'bad.jsonl', event('m', 'r', usage(1, 0, 0, 1)) + event('m', 'r', usage(2, 0, 0, 2), { model: 'claude-opus-4-1-20250805' }));
     assert.equal((await read(root)).status, 'unavailable');
   }));
 test('reports missing projects as not-found', async () =>
@@ -593,6 +590,17 @@ test('streamed chunks of one request keep the one with the larger total, whateve
     assert.equal(data.status, 'ok');
     assert.equal(data.days[0].requestCount, 2);
     assert.deepEqual([data.days[0].inputTokens, data.days[0].cacheReadTokens, data.days[0].outputTokens], [1 + 2, 2, 9 + 1]);
+  }));
+
+test('chunks of one request that name different models keep the larger one, with its model', async () =>
+  fixture(async (root) => {
+    await log(root, 'one.jsonl', event('m1', 'r1', usage(5, 0, 0, 1)) + event('m1', 'r1', usage(5, 0, 0, 7), { model: 'claude-opus-4-1-20250805' })
+      + event('m2', 'r2', usage(2, 0, 0, 1)));
+    const data = await read(root);
+    assert.equal(data.status, 'ok');
+    assert.equal(data.days[0].requestCount, 2);
+    assert.equal(data.days[0].totalTokens, 12 + 3);
+    assert.deepEqual(data.days[0].models.map((row) => [row.model, row.totalTokens]).sort(), [['claude-opus-4-1-20250805', 12], ['claude-sonnet-4-20250514', 3]]);
   }));
 
 test('an assistant line over the line cap costs only that line', async () =>
