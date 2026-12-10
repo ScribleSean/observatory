@@ -442,17 +442,10 @@ function addRecord(records, { key, instant, model, raw, values }) {
   }
   if (!pyEqual(prior.raw, current.raw)) throw new Unavailable();
   const earliest = prior.instant <= current.instant ? prior.instant : current.instant;
-  const before = prior.values;
-  const after = current.values;
-  if (before.every((value, index) => value === after[index])) {
-    records.set(key, { ...prior, instant: earliest });
-  } else if (after.every((value, index) => value >= before[index])) {
-    records.set(key, { ...current, instant: earliest });
-  } else if (!after.every((value, index) => value <= before[index])) {
-    throw new Unavailable();
-  } else {
-    records.set(key, { ...prior, instant: earliest });
-  }
+  // Streamed chunks of one request: the one with the larger total is kept, and on a tie the first, as
+  // scripts/sources/claude.mjs does. Counts that move in different directions are not a reason to drop the day.
+  const sum = (values) => values.reduce((total, value) => total + value, 0);
+  records.set(key, { ...(sum(current.values) > sum(prior.values) ? current : prior), instant: earliest });
 }
 
 function fileLog() {
@@ -475,59 +468,6 @@ function fileLog() {
   };
 }
 
-// Claude Code writes "type" before a user message's content and after an assistant reply's, so a line
-// too long to parse is skipped only when its top-level "type" shows in the first bytes and is not "assistant".
-const TYPE_PREFIX_BYTES = 64 * 1024;
-const prefixText = new TextDecoder('utf-8');
-function skippableType(line) {
-  const text = prefixText.decode(line.subarray(0, TYPE_PREFIX_BYTES));
-  let index = 0;
-  const space = () => {
-    while (index < text.length && ' \t\n\r'.includes(text[index])) index++;
-  };
-  const string = () => {
-    const start = index++;
-    while (index < text.length && text[index] !== '"') index += text[index] === '\\' ? 2 : 1;
-    if (index >= text.length) return null;
-    index++;
-    try {
-      return JSON.parse(text.slice(start, index));
-    } catch {
-      return null;
-    }
-  };
-  space();
-  if (text[index++] !== '{') return false;
-  for (;;) {
-    space();
-    if (text[index] !== '"') return false;
-    const key = string();
-    space();
-    if (key === null || text[index++] !== ':') return false;
-    space();
-    if (key === 'type') {
-      const value = text[index] === '"' ? string() : null;
-      return typeof value === 'string' && value !== 'assistant';
-    }
-    let depth = 0;
-    for (;;) {
-      if (index >= text.length) return false;
-      const char = text[index];
-      if (char === '"') {
-        if (string() === null) return false;
-        continue;
-      }
-      if (char === '{' || char === '[') depth++;
-      else if (char === '}' || char === ']') {
-        if (depth === 0) return false;
-        depth--;
-      } else if (char === ',' && depth === 0) break;
-      index++;
-    }
-    index++;
-  }
-}
-
 function lineReader(state, log, limits) {
   const count = (lines, bytes) => {
     state.lines += lines;
@@ -535,18 +475,18 @@ function lineReader(state, log, limits) {
     if (state.lines > limits.MAX_LINES || state.bytesRead > limits.MAX_TOTAL_BYTES) throw new OverBudget();
   };
   // length: the line's bytes with its newline, which a compressed line comes without.
-  const handleLine = (line, length = line.length) => {
-    if (line.length > limits.MAX_LINE_BYTES) {
-      if (!skippableType(line)) throw new Unavailable();
-      count(1, length);
-      return;
-    }
+  // A line over MAX_LINE_BYTES is skipped unread, as scripts/sources/claude.mjs skips one. Another streamed
+  // chunk of the same request usually carries its usage. unfinished: a last line with no newline yet, which
+  // a log still being written has, so one that does not parse is left for a later run.
+  const handleLine = (line, length = line.length, unfinished = false) => {
     count(1, length);
+    if (line.length > limits.MAX_LINE_BYTES) return;
     if (line.every((byte) => BLANK.has(byte))) return;
     let event;
     try {
       event = parseLine(decoder.decode(line));
     } catch {
+      if (unfinished) return;
       throw new Unavailable();
     }
     const observation = observe(event);
@@ -561,14 +501,13 @@ function lineReader(state, log, limits) {
 // keep comes back as its first and last 64 KB of text, so only its start decides whether it may be skipped.
 async function readCompressedFile(file, state, log, limits) {
   const { count, handleLine } = lineReader(state, log, limits);
-  const big = (text) => {
-    if (!skippableType(Buffer.from(text).subarray(0, TYPE_PREFIX_BYTES))) throw new Unavailable();
-    count(1, limits.MAX_LINE_BYTES + 1);
-  };
+  const big = () => count(1, limits.MAX_LINE_BYTES + 1);
   await readLines(file, { raw: true, maxLineBytes: limits.MAX_LINE_BYTES, big }, (line) => handleLine(line, line.length + 1));
 }
 
-async function readFile(file, state, log, limits) {
+// A plain log is read up to size, the size it had when this run looked at it, so lines a live session
+// appends meanwhile are left for the next run.
+async function readFile(file, size, state, log, limits) {
   if (isCompressed(file)) return readCompressedFile(file, state, log, limits);
   const handle = await fs.promises.open(file, 'r');
   try {
@@ -576,10 +515,12 @@ async function readFile(file, state, log, limits) {
     let pending = [];
     let pendingLength = 0;
     let skipping = false;
+    let remaining = size;
     const { count, handleLine } = lineReader(state, log, limits);
     for (;;) {
-      const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+      const { bytesRead } = remaining > 0 ? await handle.read(chunk, 0, Math.min(chunk.length, remaining), null) : { bytesRead: 0 };
       if (bytesRead === 0) break;
+      remaining -= bytesRead;
       let start = 0;
       if (skipping) {
         const newline = chunk.indexOf(0x0a);
@@ -605,7 +546,6 @@ async function readFile(file, state, log, limits) {
         pending.push(Buffer.from(chunk.subarray(start, bytesRead)));
         pendingLength += bytesRead - start;
         if (pendingLength > limits.MAX_LINE_BYTES) {
-          if (!skippableType(Buffer.concat(pending))) throw new Unavailable();
           count(0, pendingLength);
           pending = [];
           pendingLength = 0;
@@ -614,7 +554,7 @@ async function readFile(file, state, log, limits) {
       }
     }
     if (skipping) count(1, 0);
-    else if (pendingLength) handleLine(Buffer.concat(pending));
+    else if (pendingLength) handleLine(Buffer.concat(pending), pendingLength, true);
   } finally {
     await handle.close();
   }
@@ -757,15 +697,17 @@ export async function collectClaudeUsage(claudeFolder, { now = new Date(), limit
         log = fileLog();
         reread++;
         try {
-          await readFile(file, state, log, caps);
+          await readFile(file, Number(before.size), state, log, caps);
         } catch (error) {
           if (!(error instanceof OverBudget) || !cache || reread === 1) throw error;
           const done = new Set(logs.map(({ name }) => hashText(name)));
           await saveCache(cacheDirectory, rootKey, logs, new Map([...cache].filter(([key]) => !done.has(key))));
           return unavailable();
         }
+        // A log that only grew was read to its earlier size. One replaced or cut short meanwhile was not.
         const after = await fs.promises.stat(file, { bigint: true });
-        if (before.dev !== after.dev || before.ino !== after.ino || before.size !== after.size || before.mtimeNs !== after.mtimeNs)
+        if (before.dev !== after.dev || before.ino !== after.ino || after.size < before.size ||
+          (after.size === before.size && before.mtimeNs !== after.mtimeNs))
           return unavailable();
       }
       logs.push({ name, info: before, log });
