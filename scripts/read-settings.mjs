@@ -612,7 +612,8 @@ export function summarize(events,cutoff,{retained=null,seen=null,hourTotals=null
       }
     }
     // Codex's request ledger: one record per billed request, compaction included, which the running
-    // totals never show. From a rollout's first record on, its running totals are not counted.
+    // totals never show. From a rollout's first record on, its running totals are not counted, nor one from
+    // the first record's own turn.
     if(get(event,'type')==='token_usage_record') {
       const responseId=get(p,'response_id'),raw=get(p,'usage');
       if(typeof responseId!=='string'||!responseId||!isDict(raw))continue;
@@ -620,7 +621,9 @@ export function summarize(events,cutoff,{retained=null,seen=null,hourTotals=null
       if(delta.some(isNone))continue;
       const values=tokenValues(delta);
       if(values===null)continue;
-      adds.push({utc,ledger:true,identity:`r:${responseId}`,date,hour:local.hour,model,effort,speed,values,atOrAfterCutoff});
+      // The record's turn, hashed as a turn_context's is, so a cached record matches a cached turn_context.
+      const recordTurn=get(p,'usage_turn_key')??(typeof get(p,'turn_id')==='string'?sha256Hex(p.turn_id):null);
+      adds.push({utc,ledger:true,turn:typeof recordTurn==='string'?recordTurn:null,identity:`r:${responseId}`,date,hour:local.hour,model,effort,speed,values,atOrAfterCutoff});
       continue;
     }
     if(get(event,'type')!=='event_msg'||get(p,'type')!=='token_count')continue;
@@ -649,14 +652,16 @@ export function summarize(events,cutoff,{retained=null,seen=null,hourTotals=null
       if(turnKeyIdentity===null)throw new PyTypeError('unhashable type');
       identity=JSON.stringify([turnKeyIdentity,isoformat(stamp),model,effort,speed,current,delta]);
     }
-    adds.push({utc,ledger:false,identity,date,hour:local.hour,model,effort,speed,values,atOrAfterCutoff});
+    adds.push({utc,ledger:false,turn:typeof turnKey==='string'?turnKey:null,identity,date,hour:local.hour,model,effort,speed,values,atOrAfterCutoff});
   }
   // Running totals from before the first record, then the records, as scripts/sources/codex.mjs codexTurns.
   // A fork that repeats a parent's record counts it once.
-  const start=adds.reduce((first,add)=>add.ledger&&add.utc!==null&&add.utc<first?add.utc:first,Infinity);
+  // A running total from the turn of the first record is that record's request, even when it was logged first.
+  const first=adds.reduce((earliest,add)=>add.ledger&&add.utc!==null&&(earliest===null||add.utc<earliest.utc)?add:earliest,null);
+  const start=first?.utc??Infinity,firstTurn=first?.turn??null;
   const ledgerSeen=seen??new Set();
   for(const add of adds) {
-    if(!add.ledger&&start!==Infinity&&!(add.utc<start))continue;
+    if(!add.ledger&&start!==Infinity&&(!(add.utc<start)||(firstTurn!==null&&add.turn===firstTurn)))continue;
     const once=add.ledger?ledgerSeen:seen;
     if(once!==null&&add.identity!==null) {
       if(once.has(add.identity))continue;

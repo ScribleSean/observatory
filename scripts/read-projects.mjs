@@ -229,8 +229,9 @@ const CODEX_KEEP=line=>line.includes('"session_meta"') || line.includes('"turn_c
 // thread appends to its own log. A repeated time and running total across
 // logs is counted once. A thread with a parent is a subagent.
 // Codex's request ledger (token_usage_record) has one line per billed request, compaction included, which
-// the running totals never show. From a log's first record on, its running totals are not counted, as in
-// scripts/sources/codex.mjs codexTurns, and a record repeated in another log is counted once.
+// the running totals never show. From a log's first record on, its running totals are not counted, nor one
+// from the first record's own turn that was logged a moment before it, as in scripts/sources/codex.mjs
+// codexTurns, and a record repeated in another log is counted once.
 async function readCodex(folder,{today,timeZone,since,home,limits}) {
   const result=sessions(),seen=new Set(),name=namer(home);
   const roots=['sessions','archived_sessions'].map(name=>path.join(folder,name));
@@ -256,7 +257,7 @@ async function readCodex(folder,{today,timeZone,since,home,limits}) {
   };
   for(const file of found) {
     let id=transcriptBase(path.basename(file)),project=null,repository=null,branch=null,model='unknown',subagent=null,agent=null,prior=null;
-    let started=false,copiedFrom=null,ledgerStart=Infinity;
+    let started=false,copiedFrom=null,ledgerStart=Infinity,ledgerTurn=null,turn=null;
     const pending=[];
     await lines(file,limits,CODEX_KEEP,event=>{
       const payload=object(event.payload)?event.payload:{};
@@ -278,6 +279,7 @@ async function readCodex(folder,{today,timeZone,since,home,limits}) {
       }
       if(event.type==='turn_context') {
         model=modelName(payload.model);
+        if(typeof payload.turn_id==='string')turn=payload.turn_id;
         if(typeof payload.cwd==='string')project=name(payload.cwd,{repository,branch});
         return;
       }
@@ -285,7 +287,7 @@ async function readCodex(folder,{today,timeZone,since,home,limits}) {
         if(typeof payload.response_id!=='string' || !payload.response_id || !object(payload.usage))return;
         const at=Date.parse(event.timestamp);
         if(!Number.isFinite(at))throw new Unavailable();
-        ledgerStart=Math.min(ledgerStart,at);
+        if(at<ledgerStart) {ledgerStart=at;ledgerTurn=typeof payload.turn_id==='string'?payload.turn_id:null;}
         if(dayKey(at,timeZone)!==today)return;
         const identity=`r:${payload.response_id}`;
         if(seen.has(identity))return;
@@ -312,11 +314,13 @@ async function readCodex(folder,{today,timeZone,since,home,limits}) {
       const values=codexTurn(last);
       if(values==='invalid')throw new Unavailable();
       if(values==='empty')return;
-      pending.push({running,record:{provider:'codex',id:sessionHash('codex',id),project,at,model,values,subagent,agent}});
+      pending.push({running,turn,record:{provider:'codex',id:sessionHash('codex',id),project,at,model,values,subagent,agent}});
     });
     // Copies whose parent log cannot be found cannot be told apart, so the day is Unknown.
     const copies=copiedFrom===null || !pending.length?new Set():await totalsOf(copiedFrom);
-    for(const {running,ledger,record} of pending)if(!copies.has(running) && (ledger || record.at<ledgerStart))result.add(record);
+    // A running total from the turn of the first record is that record's request, even when it was logged first.
+    for(const {running,ledger,turn:from,record} of pending)
+      if(!copies.has(running) && (ledger || (record.at<ledgerStart && (ledgerTurn===null || from!==ledgerTurn))))result.add(record);
   }
   return result.rows();
 }

@@ -197,3 +197,20 @@ test('the raw token counter counts the Codex request ledger from where it starts
   assert.equal(days.reduce((n,day)=>n+day.total,0),1050+530+4200+110);
   assert.equal(days.reduce((n,day)=>n+day.cacheRead,0),800+300);
 }));
+
+test('the raw token counter counts a running total from the turn of the first ledger record once, even when logged before it',()=>withTemp(async home=>{
+  const at=offset=>new Date(now-3600000+offset*1000).toISOString();
+  const codex=path.join(home,'.codex','sessions','2026','12','01');
+  await mkdir(codex,{recursive:true});
+  const counts=(input,cached,output)=>({input_tokens:input,cached_input_tokens:cached,cache_write_input_tokens:0,output_tokens:output,reasoning_output_tokens:0,total_tokens:input+output});
+  const snapshot=(offset,total,last)=>({type:'event_msg',timestamp:at(offset),payload:{type:'token_count',info:{total_token_usage:counts(...total),last_token_usage:counts(...last)}}});
+  const turn=(offset,turnId)=>({type:'turn_context',timestamp:at(offset),payload:{turn_id:turnId,model:'gpt-5.5'}});
+  const rows=[turn(0,'turn-a'),snapshot(1,[1000,800,50],[1000,800,50]),
+    // The first record's own turn wrote its running total a second before the record.
+    turn(2,'turn-b'),snapshot(3,[1500,1100,80],[500,300,30]),
+    {type:'token_usage_record',timestamp:at(4),payload:{thread_id:'t',turn_id:'turn-b',response_id:'resp-1',usage:counts(500,300,30)}}];
+  await writeFile(path.join(codex,'rollout-2026-12-01T10-00-00-0199eeee-0000-7000-8000-000000000003.jsonl'),rows.map(row=>JSON.stringify(row)).join('\n')+'\n');
+  const {CODEX_HOME:_,...env}=process.env;
+  const result=JSON.parse((await run(process.execPath,[path.resolve('scripts/harness/raw-tokens.mjs'),'UTC','8',new Date(now).toISOString(),home],{env})).stdout);
+  assert.equal(Object.values(result.codex).reduce((n,day)=>n+day.total,0),1050+530);
+}));
