@@ -456,3 +456,18 @@ test('Claude: 1-hour cache writes and the fast tier are read, and a 1-hour count
     assert.equal(sessions.find(session=>session.id==='s2').unknownTokens,true);
   });
 });
+
+test('a last line without a newline is read on a later collection even when the file did not change again',async()=>{
+  const {parseWithCache}=await import('../scripts/sources/common.mjs');
+  const {stat}=await import('node:fs/promises');
+  await withFolder(async home=>{
+    const file=path.join(home,'tail.jsonl');
+    await writeFile(file,'{"n":1}\n{"n":2}');
+    const status=await stat(file),info={size:status.size,mtimeMs:status.mtimeMs,ino:status.ino};
+    const cache=memoryCache(1);
+    const parse=now=>parseWithCache(file,info,{cache,fresh:()=>({seen:[]}),keep:[],each:(state,event)=>state.seen.push(event.n),now});
+    assert.deepEqual((await parse(status.mtimeMs+1000)).seen,[1],'just written: the last line waits');
+    assert.deepEqual((await parse(status.mtimeMs+60000)).seen,[1,2],'quiet now: the same file is read past where it stopped');
+    assert.deepEqual((await parse(status.mtimeMs+120000)).seen,[1,2],'and then it is not read again');
+  });
+});
