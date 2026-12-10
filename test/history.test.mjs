@@ -91,6 +91,25 @@ test('a newer reader version replaces a saved day even when smaller, and the sam
   } finally {store.close();}
 }));
 
+test('saved Codex tokens that ran in the fast tier are priced at the fast multiplier, read and kept',()=>withFolder(async folder=>{
+  const {tokensFromSettings}=await import('../scripts/windows-snapshot.mjs');
+  const profile=(speed,n)=>({date:'2026-12-01',model:'gpt-5.6',effort:'high',speed,inputTokens:n,cacheReadTokens:0,cacheCreationTokens:0,
+    outputTokens:n,reasoningOutputTokens:0,totalTokens:2*n});
+  const read=profiles=>tokensFromSettings({profiles:[],tools:[],tokenProfiles:profiles},'Mac').days[0];
+  const standard=read([profile('standard',1e6)]).apiEstimate.usd;
+  assert.ok(standard>0);
+  const mixed=read([profile('standard',1e6),profile('fast',1e6)]);
+  assert.equal(mixed.models.length,1,'one row per model');
+  assert.equal(mixed.apiEstimate.usd,standard*3);
+  assert.equal(mixed.models[0].apiEstimate.usd,standard*3);
+  const store=await openTokenStore(folder);
+  try {
+    const [kept]=keepTokenDays(store,'codex',[mixed]);
+    assert.equal(kept.apiEstimate.usd,standard*3);
+    assert.equal(kept.models[0].apiEstimate.usd,standard*3);
+  } finally {store.close();}
+}));
+
 test('a saved day is priced at the price of its date, so a later price change does not reach back',()=>withFolder(async folder=>{
   const store=await openTokenStore(folder);
   try {
