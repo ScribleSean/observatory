@@ -176,6 +176,13 @@ test('Tokens renders for every range unit, and a sum across computers sits besid
   }
 });
 
+test('Tokens shows a model with only a lower bound as at least that many tokens, not Unknown', () => {
+  const vm = tokensVM('last90');
+  vm.total.breakdowns.model = [{ ...part('Opus', null, 'at least 900.0M'), atLeast: 9e8 }, part('Haiku', 1e8, '100.0M')];
+  const markup = html(createElement(TokensBody, { vm, now: NOW }));
+  assert.ok(markup.includes('at least 900.0M'));
+});
+
 test('Tokens takes its kinds from the view model, so a kind with an unread day is Unknown, never a partial sum',()=>{
   const vm = tokensVM('week', undefined, { byKind: [part('Cache read', null, 'Unknown'), part('Cache write', null, 'Unknown'), part('Output', null, 'Unknown'), part('Input', null, 'Unknown')] });
   const markup = html(createElement(TokensBody, { vm, now: NOW }));

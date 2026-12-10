@@ -51,7 +51,10 @@ export function TokensBody({ vm, now, open }: TokensData) {
         <div className="bb"><BarList items={partBars(tools)} format={tokens} limit={6} /></div>
       </Block>}
       <Block title="Tokens by model" sub="all token kinds">
-        <div className="bb"><BarList items={partBars(vm.total.breakdowns.model)} format={tokens} limit={8} /></div>
+        <div className="bb"><BarList items={partBars(vm.total.breakdowns.model).map((bar, index) => {
+          const part = vm.total.breakdowns.model![index];
+          return part.atLeast === null ? bar : { ...bar, text: part.text };
+        })} format={tokens} limit={8} /></div>
       </Block>
       <Block title="Tokens by kind">
         <div className="bb"><BarList items={vm.byKind.map(part => ({ key: part.key, label: part.label, value: part.value }))} format={tokens} /></div>
