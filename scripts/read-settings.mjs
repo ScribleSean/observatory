@@ -1018,16 +1018,16 @@ async function collect(folder,options,{retryCache=true,cacheBudget=null,readBudg
       .map(({key:[date,category,tool,namespace],count})=>({date,category,tool,namespace,count})),
     scope:'Recent saved Codex logs only'};
   if(Number.isFinite(oldestLogAt))options.onOldestLog?.(oldestLogAt);
-  // The log folders, relative to the Codex folder, that fed each day and every folder that holds logs now,
-  // so a saved day shrinks only while all of its folders remain (scripts/token-store.mjs keepTokenDays).
+  // The session files, relative to the Codex folder, that fed each day and every one on disk now, so a saved
+  // day shrinks only while all of its files remain (scripts/token-store.mjs keepTokenDays).
   if(options.onSources) {
-    const folderOf=file=>path.relative(root,path.dirname(file));
+    const relative=file=>path.relative(root,file);
     const byDate=new Map();
     for(const [identity,dates] of datesOf)for(const date of dates) {
       if(!byDate.has(date))byDate.set(date,new Set());
-      byDate.get(date).add(folderOf(sessions.get(identity).file));
+      byDate.get(date).add(relative(sessions.get(identity).file));
     }
-    options.onSources({byDate,present:new Set(candidates.map(folderOf))});
+    options.onSources({byDate,present:new Set(candidates.map(relative))});
   }
   readBudget.check();
   return result;

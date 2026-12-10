@@ -170,19 +170,19 @@ function oldestLog(read,edges) {
   return {oldestLogAt:Math.max(...read.map(root=>edges.get(root)))};
 }
 
-// The log folders that fed each day and the folders that hold logs now, for scripts/token-store.mjs
-// keepTokenDays. Each folder becomes a hash of its root and its path under that root, so no path is kept.
-// A root that read logs but gave no folders leaves them unknown.
+// The session files that fed each day and the files on disk now, for scripts/token-store.mjs keepTokenDays.
+// Each file becomes a short hash of its root and its path under that root, so no path is kept. A root that
+// read logs but gave no files leaves them unknown.
 function logSources(read,reported) {
   if(!read.length || read.some(root=>!reported.has(root)))return {};
   const byDate=new Map(),present=new Set();
   for(const root of read) {
-    const id=folder=>createHash('sha256').update(`${root.optional?root.key:'own'}\0${folder}`).digest('hex').slice(0,16);
-    const {byDate:dates,present:folders}=reported.get(root);
-    for(const folder of folders)present.add(id(folder));
+    const id=file=>createHash('sha256').update(`${root.optional?root.key:'own'}\0${file}`).digest('hex').slice(0,12);
+    const {byDate:dates,present:files}=reported.get(root);
+    for(const file of files)present.add(id(file));
     for(const [date,set] of dates) {
       if(!byDate.has(date))byDate.set(date,new Set());
-      for(const folder of set)byDate.get(date).add(id(folder));
+      for(const file of set)byDate.get(date).add(id(file));
     }
   }
   return {logSources:{byDate,present}};
