@@ -79,10 +79,13 @@ function priceFields(entry, allowed, { allowFrom = false } = {}) {
   return copy;
 }
 
-/** The model's price on the UTC date of `at`, or null for a model the table does not have. */
-export function priceOn(model, at, table = prices) {
+/**
+ * The model's price on a day, or null for a model the table does not have. `day` is a local date such as
+ * "2026-12-09", so a price changes at midnight where the days are counted. A time in ms is read as its UTC date.
+ */
+export function priceOn(model, day, table = prices) {
   if (!Object.hasOwn(table.models, model)) return null;
-  const date = new Date(at).toISOString().slice(0, 10);
+  const date = typeof day === 'string' ? day : new Date(day).toISOString().slice(0, 10);
   let price = null;
   for (const period of table.history[model]) if (period.from === null || period.from <= date) price = period.price;
   return price;

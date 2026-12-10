@@ -66,6 +66,16 @@ test('a saved day is replaced only by a count at least as large, and prices foll
   } finally {store.close();}
 }));
 
+test('a saved day is priced at the price of its date, so a later price change does not reach back',()=>withFolder(async folder=>{
+  const store=await openTokenStore(folder);
+  try {
+    const day=date=>({date,inputTokens:1e6,cacheReadTokens:0,cacheCreationTokens:0,outputTokens:1e6,totalTokens:2e6,requestCount:1,
+      models:[{model:'gpt-5.6',inputTokens:1e6,cacheReadTokens:0,cacheCreationTokens:0,outputTokens:1e6,totalTokens:2e6,requestCount:1}]});
+    const kept=keepTokenDays(store,'codex',[day('2026-12-01'),day('2026-12-10')]);
+    assert.deepEqual(kept.map(row=>[row.date,row.apiEstimate.usd]),[['2026-12-01',24],['2026-12-10',35]]);
+  } finally {store.close();}
+}));
+
 const at=index=>new Date(Date.parse('2025-10-01T21:00:00Z')+index*7*DAY);
 const dateOf=time=>new Intl.DateTimeFormat('en-CA',{timeZone:'UTC',year:'numeric',month:'2-digit',day:'2-digit'}).format(time);
 const counts=n=>({inputTokens:n,cacheReadTokens:20*n,cacheCreationTokens:2*n,outputTokens:3*n});

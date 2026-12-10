@@ -37,9 +37,9 @@ const rateOf=model=>Object.hasOwn(rates,model)?rates[model]:null;
 // A request's list price, at the price the table gives for the request's date. The part of its cache write
 // that was a 1-hour write is priced at the 1-hour rate when the table has one, and a fast request is multiplied
 // by the model's fast multiplier when it has one.
-const priceAt=(model,values,{at=null,cacheWrite1h=0,speed=null}={})=>{
+const priceAt=(model,values,{at=null,cacheWrite1h=0,speed=null}={},timeZone=TIME_ZONE)=>{
   if(!rateOf(model))return null;
-  const price=Number.isFinite(at)?priceOn(model,at):prices.models[model];
+  const price=Number.isFinite(at)?priceOn(model,dayKey(at,timeZone)):prices.models[model];
   const rate=[price.input,price.cachedInput,price.cacheWrite,price.output];
   let usd=values.reduce((sum,value,index)=>sum+value*rate[index],0);
   if(cacheWrite1h>0 && price.cacheWrite1h!==undefined)usd+=cacheWrite1h*(price.cacheWrite1h-rate[2]);
@@ -65,15 +65,16 @@ export function smallModelOf(source) {
 }
 
 // Requests with each one's price, keeping only the largest copy of each request key across sessions
-// (a fork carries its parent's requests). A tie goes to the session that started first.
-export function priced(sessions) {
+// (a fork carries its parent's requests). A tie goes to the session that started first. A request is priced
+// on the day it is counted on in `timeZone`.
+export function priced(sessions,timeZone=TIME_ZONE) {
   const best=new Map();
   for(const session of sessions)for(const request of session.requests) {
     const total=request.values.reduce((a,b)=>a+b,0),prior=best.get(request.key);
     if(!prior || prior.total<total || (prior.total===total && (session.first ?? 0)<(prior.session.first ?? 0)))best.set(request.key,{total,session,request});
   }
   const kept=new Map(sessions.map(session=>[session,[]]));
-  for(const {session,request} of best.values())kept.get(session).push({...request,usd:priceAt(request.model,request.values,request)});
+  for(const {session,request} of best.values())kept.get(session).push({...request,usd:priceAt(request.model,request.values,request,timeZone)});
   for(const list of kept.values())list.sort((a,b)=>a.at-b.at);
   return kept;
 }
@@ -241,7 +242,7 @@ export async function buildLedger({host,read,limits={},live=null,now=Date.now(),
   for(const {tool,periods} of plans) {
     const {source}=tool;
     if(tool.status!=='ok') {tools.push({tool:source.id,name:source.name,limitEngine:source.limitEngine,status:'unavailable',periods:[]});continue;}
-    const pricedRequests=priced(tool.sessions);
+    const pricedRequests=priced(tool.sessions,timeZone);
     const matched=liveMatches(source,tool.sessions,live);
     const smallModel=smallModelOf(source);
     const out=[];

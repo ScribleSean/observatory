@@ -64,8 +64,9 @@ export function attachProviderTokenEstimates(result) {
       if(row?.provider!=='claude-code' || row.status!=='ok' || !Array.isArray(row.days)) return row;
       const days=row.days.map(day=>{
         if(!Array.isArray(day?.models)) return day;
-        const models=day.models.map(model=>({...model,apiEstimate:estimate([model])}));
-        return {...day,models,apiEstimate:estimate(models)};
+        const on={date:typeof day.date==='string'?day.date:null};
+        const models=day.models.map(model=>({...model,apiEstimate:estimate([model],on)}));
+        return {...day,models,apiEstimate:estimate(models,on)};
       });
       return {...row,days};
     });

@@ -23,7 +23,7 @@ const add=(a,b)=>{const total=a+b;if(!Number.isSafeInteger(total))fail();return 
 const sumOf=(rows,key)=>rows.reduce((total,row)=>add(total,row[key]),0);
 const knownSum=(rows,key)=>rows.some(row=>row[key]===null)?null:rows.reduce((total,row)=>total+row[key],0);
 const close=(a,b)=>a===null || b===null?a===b:Math.abs(a-b)<=1e-6*Math.max(1,Math.abs(b));
-const priced=models=>{const value=estimate(models);return value.usd!==null && value.coveredTokens===sumOf(models,'totalTokens')?value.usd:null;};
+const priced=(models,date)=>{const value=estimate(models,{date});return value.usd!==null && value.coveredTokens===sumOf(models,'totalTokens')?value.usd:null;};
 
 function cleanModel(raw) {
   if(!object(raw) || !(raw.model==='unknown' || (typeof raw.model==='string' && MODEL.test(raw.model))) || COUNTERS.some(key=>!count(raw[key])) ||
@@ -41,7 +41,7 @@ function cleanSubagents(raw) {
   return {subagents:list.map(row=>({id:row.id,totalTokens:row.totalTokens})).sort((a,b)=>b.totalTokens-a.totalTokens || a.id.localeCompare(b.id)),subagentCount:total};
 }
 
-function cleanSession(raw) {
+function cleanSession(raw,date) {
   if(!object(raw) || typeof raw.id!=='string' || !HASH.test(raw.id) || !PROVIDERS.includes(raw.provider) ||
     !instant(raw.start) || !instant(raw.end) || raw.start>raw.end || !Array.isArray(raw.models) || !raw.models.length || raw.models.length>50)fail();
   const models=raw.models.map(cleanModel);
@@ -49,14 +49,14 @@ function cleanSession(raw) {
   const totalTokens=sumOf(models,'totalTokens');
   if(raw.totalTokens!==totalTokens || !(raw.subagentTokens===null || (count(raw.subagentTokens) && raw.subagentTokens<=totalTokens)))fail();
   // The estimate is priced again here, so a pulled row cannot carry its own.
-  return {id:raw.id,provider:raw.provider,start:raw.start,end:raw.end,totalTokens,subagentTokens:raw.subagentTokens,...cleanSubagents(raw),usd:priced(models),models};
+  return {id:raw.id,provider:raw.provider,start:raw.start,end:raw.end,totalTokens,subagentTokens:raw.subagentTokens,...cleanSubagents(raw),usd:priced(models,date),models};
 }
 
-function cleanProject(raw,{other=false}={}) {
+function cleanProject(raw,{other=false,date=null}={}) {
   if(!object(raw) || (other?raw.name!==null:!(raw.name===null || (typeof raw.name==='string' && NAME.test(raw.name)))) ||
     !count(raw.totalTokens) || !count(raw.sessionCount) || !(raw.subagentTokens===null || (count(raw.subagentTokens) && raw.subagentTokens<=raw.totalTokens)) ||
     !usd(raw.usd) || !Array.isArray(raw.sessions) || raw.sessions.length>(other?0:MAX_SESSIONS) || raw.sessions.length>raw.sessionCount)fail();
-  const sessions=raw.sessions.map(cleanSession);
+  const sessions=raw.sessions.map(session=>cleanSession(session,date));
   if(new Set(sessions.map(row=>row.provider+row.id)).size!==sessions.length || sumOf(sessions,'totalTokens')>raw.totalTokens)fail();
   if(sessions.length===raw.sessionCount && (sumOf(sessions,'totalTokens')!==raw.totalTokens ||
     knownSum(sessions,'subagentTokens')!==raw.subagentTokens || !close(raw.usd,knownSum(sessions,'usd'))))fail();
@@ -76,8 +76,8 @@ export function cleanProjectTokens(raw,{now=Date.now()}={}) {
   if(!calendarDate(raw.date) || !validTimeZone(raw.timeZone) || !Array.isArray(raw.providers) || !raw.providers.length ||
     raw.providers.some(name=>!PROVIDERS.includes(name)) || new Set(raw.providers).size!==raw.providers.length ||
     !Array.isArray(raw.projects) || raw.projects.length>MAX_PROJECTS)fail();
-  const projects=raw.projects.map(row=>cleanProject(row));
-  const other=raw.other===null?null:cleanProject(raw.other,{other:true});
+  const projects=raw.projects.map(row=>cleanProject(row,{date:raw.date}));
+  const other=raw.other===null?null:cleanProject(raw.other,{other:true,date:raw.date});
   return {host:raw.host,status:'ok',checkedAt:raw.checkedAt,date:raw.date,timeZone:raw.timeZone,providers:[...raw.providers],projects,other};
 }
 
@@ -92,7 +92,7 @@ export function buildProjectTokens(raw,host,checkedAt) {
     if(!object(session) || session.provider!==name || !Array.isArray(session.models))fail();
     const models=session.models.map(cleanModel);
     const row={id:session.id,provider:name,start:session.start,end:session.end,totalTokens:sumOf(models,'totalTokens'),
-      subagentTokens:session.subagentTokens,usd:priced(models),models};
+      subagentTokens:session.subagentTokens,usd:priced(models,calendarDate(raw.date)?raw.date:null),models};
     // Subagents are listed only when every turn said whether it was one.
     const agents=session.subagentTokens!==null && Array.isArray(session.subagents)?session.subagents:null;
     row.subagents=agents?agents.slice(0,MAX_SUBAGENTS):[];

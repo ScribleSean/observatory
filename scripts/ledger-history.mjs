@@ -180,7 +180,7 @@ export function buildLedgerHistory({tools,joined,timeZone,titles}) {
   for(const {source,sessions,dates,unknownBefore=null} of tools) {
     const wanted=new Set(dates);
     const byDate=new Map(dates.map(date=>[date,[]]));
-    const pricedRequests=priced(sessions);
+    const pricedRequests=priced(sessions,timeZone);
     for(const session of sessions) {
       const key=`${source.id}:${session.id}`;
       const requests=pricedRequests.get(session);

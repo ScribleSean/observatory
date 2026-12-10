@@ -23,12 +23,13 @@ export async function openTokenStore(dataFolder) {
 }
 
 const date=value=>typeof value==='string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
-// Prices are applied when the days are shown, so a saved day follows the current price table.
+// Prices are applied when the days are shown, so a saved day follows the price table at its own date.
 const unpriced=({apiEstimate:_day,...day})=>Array.isArray(day.models)?{...day,models:day.models.map(({apiEstimate:_model,...model})=>model)}:day;
 const priced=day=>{
   if(!Array.isArray(day.models))return day;
-  const models=day.models.map(model=>({...model,apiEstimate:estimate([model])}));
-  return {...day,models,apiEstimate:estimate(models)};
+  const on={date:date(day.date)?day.date:null};
+  const models=day.models.map(model=>({...model,apiEstimate:estimate([model],on)}));
+  return {...day,models,apiEstimate:estimate(models,on)};
 };
 
 // A day read now replaces the saved one unless it counts fewer tokens, which happens once

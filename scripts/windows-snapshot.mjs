@@ -18,8 +18,8 @@ export function tokensFromSettings(raw,host) {
   }
   return {host,status:'ok',reader:'saved-log-events',scope:settings.tokenProfiles ? 'All retained saved Codex logs only' : 'Recent saved Codex logs only',
     days:[...days.values()].sort((a,b)=>a.date.localeCompare(b.date)).map(day=>{
-      const models=[...day.models.values()].map(model=>({...model,apiEstimate:estimate([model])}));
-      return {...day,models,apiEstimate:estimate(models)};
+      const models=[...day.models.values()].map(model=>({...model,apiEstimate:estimate([model],{date:day.date})}));
+      return {...day,models,apiEstimate:estimate(models,{date:day.date})};
     })};
 }
 

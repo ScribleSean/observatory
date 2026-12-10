@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import rawPrices from './price-data.mjs';
-import { loadPrices, prices } from './price-table.mjs';
+import { loadPrices, priceOn, prices } from './price-table.mjs';
 
 const entry = () => ({ input: 1, cachedInput: 0, cacheWrite: 2, output: 3 });
 const fixture = () => ({ source: 'https://example.com/prices', checkedOn: '2026-10-14', models: { synthetic: entry() } });
@@ -117,4 +117,9 @@ test('a dated price change applies from its date on, and requests before it keep
   const price = at => [...priced([{id: 's', first: 0, requests: [request(at)]}]).values()][0][0].usd;
   assert.equal(price(Date.parse('2026-12-01T12:00:00Z')), 24);
   assert.equal(price(Date.parse('2026-12-11T12:00:00Z')), 35);
+  // A price changes at midnight in the dashboard's time zone, the day a request is counted on.
+  const local = at => [...priced([{id: 's', first: 0, requests: [request(at)]}], 'America/New_York').values()][0][0].usd;
+  assert.equal(local(Date.parse('2026-12-10T03:00:00Z')), 24, '10 PM on Dec 9 in New York is still Dec 9');
+  assert.equal(local(Date.parse('2026-12-10T06:00:00Z')), 35);
+  assert.equal(priceOn('gpt-5.6', '2026-12-09').input, 4, 'a day can be given as a date');
 });
