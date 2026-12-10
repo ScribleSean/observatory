@@ -66,6 +66,31 @@ test('a saved day is replaced only by a count at least as large, and prices foll
   } finally {store.close();}
 }));
 
+test('a newer reader version replaces a saved day even when smaller, and the same version keeps the larger',()=>withFolder(async folder=>{
+  const {DatabaseSync}=await import('node:sqlite');
+  const day=(date,totalTokens)=>({date,inputTokens:totalTokens,cacheReadTokens:0,cacheCreationTokens:0,outputTokens:0,totalTokens,requestCount:1});
+  const totals=rows=>rows.map(row=>[row.date,row.totalTokens]);
+  // A store written before days carried the reader version that produced them.
+  await mkdir(path.join(folder,'private-history'),{recursive:true,mode:0o700});
+  const old=new DatabaseSync(path.join(folder,'private-history','tokens.sqlite'));
+  old.exec(`CREATE TABLE token_days (engine TEXT NOT NULL CHECK (engine IN ('claude','codex')),
+    date TEXT NOT NULL CHECK (date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+    total INTEGER NOT NULL CHECK (total >= 0), day TEXT NOT NULL CHECK (length(day) <= 100000), PRIMARY KEY (engine, date)) WITHOUT ROWID`);
+  old.prepare('INSERT INTO token_days VALUES (?,?,?,?)').run('codex','2026-10-01',900,JSON.stringify(day('2026-10-01',900)));
+  old.close();
+  const store=await openTokenStore(folder);
+  try {
+    // A day an older reader over-counted heals once a newer reader reads it.
+    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-01',300)],{version:1})),[['2026-10-01',300]]);
+    // The same reader still keeps the larger count, so a day whose logs were deleted does not shrink.
+    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-01',200)],{version:1})),[['2026-10-01',300]]);
+    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-01',400)],{version:1})),[['2026-10-01',400]]);
+    // An older reader, say on a computer not yet updated, never replaces a newer reader's day.
+    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-01',999)],{version:0})),[['2026-10-01',400]]);
+    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-01',100)],{version:2})),[['2026-10-01',100]]);
+  } finally {store.close();}
+}));
+
 test('a saved day is priced at the price of its date, so a later price change does not reach back',()=>withFolder(async folder=>{
   const store=await openTokenStore(folder);
   try {
