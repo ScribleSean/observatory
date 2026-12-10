@@ -6,7 +6,8 @@
 // How days change: each collection rebuilds the last REDERIVE_DAYS from transcripts
 // and git. Older days are frozen, except that commits on main are checked again for ONMAIN_RECHECK_DAYS
 // from the stored commit ids. The first collection for a tool backfills every day its transcripts still
-// hold, and a collector that was off for a while fills the gap the same way.
+// hold, and a collector that was off for a while fills the gap the same way. A tool backfills once more when
+// its reader's BACKFILL_VERSION changes (scripts/sources), so frozen days get what the older reader missed.
 import {DatabaseSync} from 'node:sqlite';
 import fs from 'node:fs';
 import {rename} from 'node:fs/promises';
@@ -18,6 +19,7 @@ import {dayKey} from './read-projects.mjs';
 import {addDays,datesFrom,dateFloorMs,unavailableDay} from './ledger-history.mjs';
 import {gitRunner,defaultBranch} from './ledger-commits.mjs';
 import {knownSum,round} from './ledger.mjs';
+import {BACKFILL_VERSIONS} from './sources/index.mjs';
 
 const SCHEMA=`
 CREATE TABLE IF NOT EXISTS ledger_days (
@@ -85,6 +87,7 @@ export async function openLedgerStore(dataFolder,{now=Date.now}={}) {
 
 const meta=(db,key)=>db.prepare('SELECT value FROM ledger_meta WHERE key=?').get(key)?.value ?? null;
 const setMeta=(db,key,value)=>db.prepare('INSERT OR REPLACE INTO ledger_meta (key,value) VALUES (?,?)').run(key,String(value));
+const backfillVersion=tool=>String(BACKFILL_VERSIONS[tool] ?? 1);
 const transaction=(db,work)=>{
   db.exec('BEGIN');
   try {const result=work();db.exec('COMMIT');return result;}
@@ -98,6 +101,7 @@ export const rebuildFrom=today=>addDays(today,-(REDERIVE_DAYS-1));
  * What this collection must read for each tool beyond the usual window. `extra` names, per tool id, the
  * time to read transcripts from (0 for every transcript) and the first date to rebuild (null: from the
  * first request found), for a tool to backfill or whose history has a gap. Every tool rebuilds `rebuild`.
+ * `refill` marks a backfill run again because the tool's reader changed since its last one.
  * @param {DatabaseSync} db
  * @param {{tools: string[], now: number, timeZone: string}} options
  */
@@ -105,7 +109,8 @@ export function historyPlan(db,{tools,now,timeZone}) {
   const today=dayKey(now,timeZone),from=rebuildFrom(today);
   const extra={};
   for(const tool of tools) {
-    if(meta(db,`backfilled:${tool}`)!=='1') {extra[tool]={since:0,from:null};continue;}
+    const done=meta(db,`backfilled:${tool}`);
+    if(done!==backfillVersion(tool)) {extra[tool]=done===null?{since:0,from:null}:{since:0,from:null,refill:true};continue;}
     const through=meta(db,`through:${tool}`);
     if(through && through<addDays(from,-1))extra[tool]={since:dateFloorMs(addDays(through,1)),from:addDays(through,1)};
   }
@@ -146,26 +151,39 @@ export function gapKnownFrom({today,sessions,from,timeZone}) {
 /**
  * Replaces the given days and their commits. `backfilled` marks a tool whose every transcript was read.
  * `held` names tools whose gap could not be read this time: their days are written, but the date they
- * are complete through stays, so the gap is read again next time.
+ * are complete through stays, so the gap is read again next time. `refilled` names tools whose backfill ran
+ * again: a stored day there is replaced only when the new read has at least its sessions and tokens, because a
+ * day with fewer lost transcripts the tool has since deleted, and the stored day is the better record.
  * @param {DatabaseSync} db
- * @param {{days: object[], commits: object[], backfilled?: string[], held?: string[]}} built  From scripts/ledger-history.mjs.
+ * @param {{days: object[], commits: object[], backfilled?: string[], held?: string[], refilled?: string[]}} built  From scripts/ledger-history.mjs.
  */
-export function writeHistory(db,{days,commits,backfilled=[],held=[]}) {
+export function writeHistory(db,{days,commits,backfilled=[],held=[],refilled=[]}) {
   const putDay=db.prepare('INSERT OR REPLACE INTO ledger_days (tool,date,day) VALUES (?,?,?)');
   const dropCommits=db.prepare('DELETE FROM ledger_commits WHERE tool=? AND date=?');
   const putCommit=db.prepare('INSERT OR REPLACE INTO ledger_commits (repo,sha,tool,date,session,repo_name,on_main) VALUES (?,?,?,?,?,?,?)');
+  const getDay=db.prepare('SELECT day FROM ledger_days WHERE tool=? AND date=?');
   transaction(db,()=>{
-    const through=new Map();
+    const through=new Map(),kept=new Set();
     for(const day of days) {
+      if(refilled.includes(day.tool) && smallerThanStored(day,getDay.get(day.tool,day.date))) {kept.add(`${day.tool}\0${day.date}`);continue;}
       putDay.run(day.tool,day.date,JSON.stringify(day));
       dropCommits.run(day.tool,day.date);
       if(!(through.get(day.tool)>=day.date))through.set(day.tool,day.date);
     }
-    for(const commit of commits)
+    for(const commit of commits.filter(commit=>!kept.has(`${commit.tool}\0${commit.date}`)))
       putCommit.run(commit.repo,commit.sha,commit.tool,commit.date,commit.session,commit.repoName,commit.onMain===null?null:commit.onMain?1:0);
     for(const [tool,date] of through)if(!held.includes(tool) && !(meta(db,`through:${tool}`)>=date))setMeta(db,`through:${tool}`,date);
-    for(const tool of backfilled)setMeta(db,`backfilled:${tool}`,1);
+    for(const tool of backfilled)setMeta(db,`backfilled:${tool}`,backfillVersion(tool));
   });
+}
+
+const tokenSum=day=>Object.values(day.tokens ?? {}).reduce((sum,value)=>sum+(typeof value==='number'?value:0),0); // zero-ok: compares two read days
+// True when a stored day that was read has more sessions or tokens than the new read of it.
+function smallerThanStored(day,saved) {
+  if(!saved)return false;
+  const stored=JSON.parse(saved.day);
+  if(stored.status!=='ok')return false;
+  return (day.sessionCount ?? 0)<(stored.sessionCount ?? 0) || tokenSum(day)<tokenSum(stored);
 }
 
 /**

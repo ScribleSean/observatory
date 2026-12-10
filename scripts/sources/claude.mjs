@@ -17,6 +17,10 @@ const RESULT_IDS=/"tool_use_id":"([^"]{1,128})"/g;
 
 // 3: 1-hour cache writes and the fast tier.
 export const STATE_VERSION=3;
+// The ledger history reads every transcript again once when this changes (scripts/ledger-store.mjs historyPlan).
+// Bump it when the reader comes to see tokens it missed before, or a day keeps a new field, so days older
+// than the rebuild window are corrected. 2: compressed transcripts and each model's total tokens.
+export const BACKFILL_VERSION=2;
 
 function newState(agent) {
   return {agent,title:null,first:null,last:null,req:{},stop:null,lastRole:null,cwd:null,

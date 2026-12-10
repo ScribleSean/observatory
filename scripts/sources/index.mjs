@@ -20,8 +20,8 @@
 // the WorkKind of its first prompt (null when unknown). Only the kind is kept, never the prompt.
 // Paths stay inside the collector.
 import path from 'node:path';
-import {readClaudeSessions,STATE_VERSION as CLAUDE_VERSION} from './claude.mjs';
-import {readCodexSessions,STATE_VERSION as CODEX_VERSION} from './codex.mjs';
+import {readClaudeSessions,STATE_VERSION as CLAUDE_VERSION,BACKFILL_VERSION as CLAUDE_BACKFILL} from './claude.mjs';
+import {readCodexSessions,STATE_VERSION as CODEX_VERSION,BACKFILL_VERSION as CODEX_BACKFILL} from './codex.mjs';
 import {openParseCache} from './parse-cache.mjs';
 import {MAX_FILES,BACKFILL_MAX_FILES} from './common.mjs';
 import {readableRoots} from '../token-roots.mjs';
@@ -50,6 +50,8 @@ export const codex={id:'codex',name:'Codex',limitEngine:'codex',configKey:'codex
   readSessions:readCodexSessions};
 
 export const SOURCES=Object.freeze([claude,codex]);
+// Each tool's backfill version, by tool id. A tool not named here is at 1.
+export const BACKFILL_VERSIONS=Object.freeze({claude:CLAUDE_BACKFILL,codex:CODEX_BACKFILL});
 // The cache's own format, then each adapter's state. Version 2 added the file id and fingerprint.
 export const CACHE_VERSION=`ledger-2-${CLAUDE_VERSION}-${CODEX_VERSION}`;
 

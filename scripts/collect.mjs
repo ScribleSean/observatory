@@ -180,13 +180,14 @@ async function ledgerAndHistory({host,readers,ledgerRead,store,now,limits,live,t
     catch {extra=null;}
   }
   // Each tool's history comes from the longer read when it worked, else from the usual window.
-  const historyTools=[],unread=[],backfilled=[],held=[];
+  const historyTools=[],unread=[],backfilled=[],held=[],refilled=[];
   for(const tool of ledgerRead.tools) {
     const id=tool.source.id,wanted=plan?.extra[id],more=wanted?extra?.tools.find(row=>row.source.id===id):null;
     if(more?.status==='ok') {
       historyTools.push({source:tool.source,sessions:more.sessions,dates:datesToBuild({today:plan.today,sessions:more.sessions,from:wanted.from,timeZone}),
         unknownBefore:gapKnownFrom({today:plan.today,sessions:more.sessions,from:wanted.from,timeZone})});
       if(wanted.since===0)backfilled.push(id);
+      if(wanted.refill)refilled.push(id);
     } else if(tool.status==='ok') {
       if(plan)historyTools.push({source:tool.source,sessions:tool.sessions,dates:plan.rebuild});
       if(wanted)held.push(id);
@@ -210,7 +211,7 @@ async function ledgerAndHistory({host,readers,ledgerRead,store,now,limits,live,t
   // A history that cannot be built or kept reads as unavailable. The ledger row stands either way.
   try {
     applyTitlesSetting(store,titles);
-    writeHistory(store,{...buildLedgerHistory({tools:historyTools,joined,timeZone,titles}),backfilled,held});
+    writeHistory(store,{...buildLedgerHistory({tools:historyTools,joined,timeZone,titles}),backfilled,held,refilled});
     try {await recheckOnMain(store,{today:plan.today,deadline:Date.now()+ONMAIN_RECHECK_MS,...(git?{git}:{})});} catch {}
     return {row,history:historyRow(store,{host,now:nowMs,timeZone,titles,unread,tools})};
   } catch {return {row,history:null};}

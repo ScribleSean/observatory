@@ -16,6 +16,10 @@ const FAST_TIERS=new Set(['priority','fast']);
 
 // 3: the request ledger (token_usage_record) and the service tier.
 export const STATE_VERSION=3;
+// The ledger history reads every rollout again once when this changes (scripts/ledger-store.mjs historyPlan).
+// Bump it when the reader comes to see tokens it missed before, so days older than the rebuild window are
+// corrected. 2: compressed .jsonl.zst rollouts.
+export const BACKFILL_VERSION=2;
 
 function newState(id) {
   return {id,parent:null,kind:null,cwd:null,model:'unknown',first:null,last:null,started:false,copiedFrom:null,prior:null,

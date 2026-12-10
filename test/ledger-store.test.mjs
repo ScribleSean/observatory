@@ -308,3 +308,30 @@ test('a backfill with more requests than a call can take as arguments still find
   assert.equal(dates[0],dayKey(start,TIME_ZONE));
   assert.equal(gapKnownFrom({today:TODAY,sessions,from:addDays(TODAY,-40),timeZone:TIME_ZONE}),dayKey(start,TIME_ZONE));
 });
+
+test('a tool backfilled by an older reader backfills once more after an upgrade, then not again',()=>withFolder(async folder=>{
+  const db=await openLedgerStore(folder);
+  try {
+    // A store written before the backfill marker carried a version.
+    db.prepare('INSERT INTO ledger_meta (key,value) VALUES (?,?),(?,?)').run('backfilled:codex','1','through:codex',TODAY);
+    assert.deepEqual(historyPlan(db,{tools:['codex'],now:NOW,timeZone:TIME_ZONE}).extra,{codex:{since:0,from:null,refill:true}});
+    writeHistory(db,{days:[],commits:[],backfilled:['codex'],refilled:['codex']});
+    assert.deepEqual(historyPlan(db,{tools:['codex'],now:NOW,timeZone:TIME_ZONE}).extra,{},'done once');
+  } finally {db.close();}
+}));
+
+test('a backfill run again replaces each day it reads in full and keeps a day whose transcripts are gone',()=>withFolder(async folder=>{
+  const db=await openLedgerStore(folder);
+  try {
+    const kept=addDays(TODAY,-40),grown=addDays(TODAY,-30);
+    const at=date=>Date.parse(`${date}T17:00:00Z`);
+    const build=sessions=>buildLedgerHistory({tools:[{source:codex,sessions,dates:[kept,grown]}],joined:{shipped:new Map(),unread:new Set()},timeZone:TIME_ZONE,titles:true});
+    writeHistory(db,{...build([record('a',at(kept)),record('b',at(kept)),record('c',at(grown))]),backfilled:['codex']});
+    // The new read finds one of the two sessions on the older day, and a second session on the other.
+    writeHistory(db,{...build([record('a',at(kept)),record('c',at(grown)),record('d',at(grown))]),backfilled:['codex'],refilled:['codex']});
+    const day=date=>JSON.parse(db.prepare('SELECT day FROM ledger_days WHERE tool=? AND date=?').get('codex',date).day);
+    assert.equal(day(kept).sessionCount,2,'fewer sessions read: the stored day stays');
+    assert.equal(day(grown).sessionCount,2,'replaced, not added to');
+    assert.equal(day(grown).tokens.output,4000);
+  } finally {db.close();}
+}));
