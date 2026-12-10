@@ -4,8 +4,8 @@ import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {
   DEFAULT_LIMITS,DEFAULT_SCAN_BYTES,EFFORTS,FIELDS,LineReader,PyTypeError,TIERS,ValueError,
-  cpLen,get,has,inEfforts,isDict,isoformat,label,number,openForReading,parseIsoformat,pyDumps,pyEqual,
-  pyLoads,pyLoadsBytes,sha256Hex,toolIdentifier,validEvent,
+  compressed,cpLen,get,has,inEfforts,isDict,isoformat,label,number,openForReading,parseIsoformat,pyDumps,pyEqual,
+  pyLoads,pyLoadsBytes,sha256Hex,toolIdentifier,unpackedLines,validEvent,
 } from './read-settings.mjs';
 
 const HEX64=/^[a-f0-9]{64}$/;
@@ -136,6 +136,7 @@ export class SettingsCache {
     if(!canonical)throw new ValueError('Unsafe cache directory');
     if(!windows&&mode(fs.statSync(directory))&0o077)throw new ValueError('Unsafe cache permissions');
     this.readBudget=null;
+    this.unpacked=null;
     this.remaining=budget;
     this.used=new Set();
     this.pending=false;
@@ -243,6 +244,23 @@ export class SettingsCache {
     this.scannedBytes+=size;
     const events=[];
     let retained=0;
+    const keep=line=>{
+      const safe=safeLine(line);
+      if(safe===null)return;
+      retained+=pyDumps(safe).length;
+      if(retained>maxRetainedBytes)throw new ValueError('Private event cache entry limit');
+      events.push(safe);
+    };
+    // A compressed rollout was decompressed once by collectSettings, and its signature checked above.
+    if(compressed(file)) {
+      for(const line of unpackedLines(this.unpacked,file).lines) {
+        this.readBudget?.check();
+        this.readBudget?.charge(line.length+1);
+        keep(line);
+      }
+      this.store(key,signature,events);
+      return events;
+    }
     const fd=openForReading(file);
     try {
       if(SettingsCache.signature(fs.fstatSync(fd,{bigint:true}))!==signature) {
@@ -262,21 +280,20 @@ export class SettingsCache {
           skipping=line.at(-1)!==10;
           continue;
         }
-        const safe=safeLine(line);
-        if(safe!==null) {
-          retained+=pyDumps(safe).length;
-          if(retained>maxRetainedBytes)throw new ValueError('Private event cache entry limit');
-          events.push(safe);
-        }
+        keep(line);
       }
       if(remaining||SettingsCache.signature(fs.fstatSync(fd,{bigint:true}))!==signature) {
         this.pending=true;
         return [];
       }
     } finally {fs.closeSync(fd);}
+    this.store(key,signature,events);
+    return events;
+  }
+
+  store(key,signature,events) {
     this.db.prepare('INSERT INTO events VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET signature=excluded.signature, data=excluded.data')
       .run(key,signature,pyDumps(events));
-    return events;
   }
 
   close({completed=false}={}) {

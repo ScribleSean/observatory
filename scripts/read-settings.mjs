@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {SettingsCache} from './read-settings-cache.mjs';
+import {readLines,isCompressed,isTranscript} from './sources/jsonl.mjs';
 import {TIME_ZONE} from '../lib/timezone.mjs';
 
 export const MAX_FILES=100_000;
@@ -689,7 +690,47 @@ export function openForReading(file) {
   return fd;
 }
 
-function* fileEvents(file,readBudget,limits) {
+// Codex compresses a finished rollout to .jsonl.zst. The reads here are synchronous, so collectSettings
+// decompresses each one first through the shared stream reader and keeps only its first line and the
+// lines that can hold an event this reader uses. A compressed file has no offsets, so it is read whole.
+const KEEP=['session_meta','turn_context','token_count','function_call','custom_tool_call','thread_settings_applied'].map(text=>Buffer.from(text));
+export const compressed=file=>isCompressed(windows?file.toLowerCase():file);
+async function unpack(root,limits,readBudget) {
+  const unpacked=new Map();
+  for(const file of candidateFiles(root,limits,readBudget)) {
+    if(!compressed(file)||fs.lstatSync(file).isSymbolicLink()||!within(realpath(file),root))continue;
+    const info=fs.statSync(file,{bigint:true});
+    const lines=[];
+    let first=Buffer.alloc(0),long=false,index=0;
+    // A line over maxLineBytes is skipped, as in a plain file, and charged at least that much.
+    const big=()=>{readBudget.charge(limits.maxLineBytes+1);if(index++===0)long=true;};
+    await readLines(file,{raw:true,maxLineBytes:limits.maxLineBytes,big},line=>{
+      readBudget.charge(line.length+1);
+      if(index++===0) {first=Buffer.from(line);long=line.length+1>limits.firstLineBytes;lines.push(first);}
+      else if(KEEP.some(marker=>line.indexOf(marker)>=0))lines.push(Buffer.from(line));
+    });
+    unpacked.set(file,{info,first,long,lines});
+  }
+  return unpacked;
+}
+export function unpackedLines(unpacked,file) {
+  const entry=unpacked?.get(file);
+  if(!entry)throw new ValueError('Compressed Codex log changed while reading');
+  return entry;
+}
+
+function* fileEvents(file,readBudget,limits,unpacked) {
+  if(compressed(file)) {
+    for(const line of unpackedLines(unpacked,file).lines) {
+      readBudget.check();
+      readBudget.charge(line.length+1);
+      let row;
+      try {row=pyLoads(decodeUtf8(line));}
+      catch(error) {if(error instanceof ValueError)continue;throw error;}
+      if(isDict(row))yield row;
+    }
+    return;
+  }
   const fd=openForReading(file);
   try {
     const reader=new LineReader(fd);
@@ -711,11 +752,11 @@ function* fileEvents(file,readBudget,limits) {
   } finally {fs.closeSync(fd);}
 }
 
-function summarizeSessions(sessions,cutoff,cache,lineages,readBudget,limits) {
+function summarizeSessions(sessions,cutoff,cache,lineages,readBudget,limits,unpacked) {
   const profiles=new Map(),tools=new Map(),retained=new Map(),seen=new Map(),hourTotals=new Map();
   const events=identity=>{
     const {file,info}=sessions.get(identity);
-    return cache?cache.events(file,info):fileEvents(file,readBudget,limits);
+    return cache?cache.events(file,info):fileEvents(file,readBudget,limits,unpacked);
   };
   const byHash=cache?new Map([...sessions.keys()].map(identity=>[sha256Hex(identity),identity])):null;
   const totals=new Map();
@@ -766,7 +807,7 @@ function listDirectory(directory) {
   finally {handle.closeSync();}
   return entries;
 }
-// Path.rglob('*.jsonl') from Python 3.9: files of a folder, then its real subfolders.
+// Path.rglob('*.jsonl') from Python 3.9, and *.jsonl.zst: files of a folder, then its real subfolders.
 function* sessionFiles(start) {
   try {if(!fs.statSync(start).isDirectory())return;}
   catch {return;}
@@ -776,7 +817,7 @@ function* sessionFiles(start) {
     catch(error) {if(permissionDenied(error))return;throw error;}
     for(const entry of entries) {
       const name=windows?entry.name.toLowerCase():entry.name;
-      if(name.endsWith('.jsonl'))yield path.join(directory,entry.name);
+      if(isTranscript(name))yield path.join(directory,entry.name);
     }
     for(const entry of entries)if(entry.isDirectory())yield* walk(path.join(directory,entry.name));
   }
@@ -788,12 +829,7 @@ function within(file,root) {
   return fold(file).startsWith(fold(base));
 }
 
-function collect(folder,options,{retryCache=true,cacheBudget=null,readBudget=null}={}) {
-  const {limits,now,cacheDirectory,cacheScanBudget,cacheClass}=options;
-  readBudget??=new ReadBudget({limits,clock:options.clock});
-  readBudget.check();
-  const root=realpath(folder);
-  const cutoff=BigInt((now??new Date()).getTime())*1000n-8n*86400n*1000000n;
+function candidateFiles(root,limits,readBudget) {
   const candidates=[];
   for(const name of ['sessions','archived_sessions']) {
     for(const file of sessionFiles(path.join(root,name))) {
@@ -802,6 +838,23 @@ function collect(folder,options,{retryCache=true,cacheBudget=null,readBudget=nul
       if(candidates.length>limits.maxFiles)throw new ValueError('Too many files');
     }
   }
+  return candidates;
+}
+// Two copies of one thread: a plain and a compressed one are told apart by age, since Codex compresses a
+// finished rollout and can leave the older plain copy behind. Two of a kind keep the larger, as before.
+function better(next,saved) {
+  if(compressed(next.file)!==compressed(saved.file))
+    return next.info.mtimeNs>saved.info.mtimeNs||(next.info.mtimeNs===saved.info.mtimeNs&&compressed(next.file));
+  return next.info.size>saved.info.size;
+}
+
+function collect(folder,options,{retryCache=true,cacheBudget=null,readBudget=null}={}) {
+  const {limits,now,cacheDirectory,cacheScanBudget,cacheClass,unpacked}=options;
+  readBudget??=new ReadBudget({limits,clock:options.clock});
+  readBudget.check();
+  const root=realpath(folder);
+  const cutoff=BigInt((now??new Date()).getTime())*1000n-8n*86400n*1000000n;
+  const candidates=candidateFiles(root,limits,readBudget);
   const sessions=new Map(),lineages=new Map(),selectedMetadata=new Map();
   const lineage=identity=>{
     if(!lineages.has(identity))lineages.set(identity,identity);
@@ -816,14 +869,18 @@ function collect(folder,options,{retryCache=true,cacheBudget=null,readBudget=nul
     if(fs.lstatSync(file).isSymbolicLink()||!within(realpath(file),root)) {
       continue;
     }
-    const info=fs.statSync(file,{bigint:true});
-    const fd=openForReading(file);
-    let first;
-    try {first=new LineReader(fd).readline(limits.firstLineBytes);}
-    finally {fs.closeSync(fd);}
+    let info,first,long;
+    if(compressed(file))({info,first,long}=unpackedLines(unpacked,file));
+    else {
+      info=fs.statSync(file,{bigint:true});
+      const fd=openForReading(file);
+      try {first=new LineReader(fd).readline(limits.firstLineBytes);}
+      finally {fs.closeSync(fd);}
+      long=first.length>=limits.firstLineBytes&&first.at(-1)!==10;
+    }
     readBudget.charge(first.length);
     let meta;
-    if(first.length>=limits.firstLineBytes&&first.at(-1)!==10) {
+    if(long) {
       meta={};
     } else {
       const text=decodeUtf8(first);
@@ -833,7 +890,7 @@ function collect(folder,options,{retryCache=true,cacheBudget=null,readBudget=nul
     const payload=isDict(meta)&&get(meta,'type')==='session_meta'?get(meta,'payload'):null;
     let identity=isDict(payload)?get(payload,'id'):null;
     identity=typeof identity==='string'&&identity?identity:file;
-    if(!sessions.has(identity)||info.size>sessions.get(identity).info.size) {
+    if(!sessions.has(identity)||better({file,info},sessions.get(identity))) {
       sessions.set(identity,{file,info});
       selectedMetadata.set(identity,isDict(payload)?payload:{});
     }
@@ -850,11 +907,11 @@ function collect(folder,options,{retryCache=true,cacheBudget=null,readBudget=nul
   }
   const budget=cacheBudget??cacheScanBudget??limits.maxTotalBytes;
   const cache=pyTruthy(cacheDirectory)?new cacheClass(cacheDirectory,budget,{limits}):null;
-  if(cache)cache.readBudget=readBudget;
+  if(cache) {cache.readBudget=readBudget;cache.unpacked=unpacked;}
   let completed=false;
   let summary;
   try {
-    summary=summarizeSessions(sessions,cutoff,cache,new Map([...sessions.keys()].map(identity=>[identity,lineage(identity)])),readBudget,limits);
+    summary=summarizeSessions(sessions,cutoff,cache,new Map([...sessions.keys()].map(identity=>[identity,lineage(identity)])),readBudget,limits,unpacked);
     completed=true;
   } finally {
     cache?.close({completed});
@@ -875,5 +932,8 @@ function collect(folder,options,{retryCache=true,cacheBudget=null,readBudget=nul
 
 export async function collectSettings(codexFolder,{cacheDirectory=null,now=new Date(),cacheScanBudget=null,
   limits={},clock,cacheClass=SettingsCache,readBudget=null}={}) {
-  return collect(codexFolder,{cacheDirectory,now,cacheScanBudget,limits:readerLimits(limits),clock,cacheClass},{readBudget});
+  limits=readerLimits(limits);
+  readBudget??=new ReadBudget({limits,clock});
+  const unpacked=await unpack(realpath(codexFolder),limits,readBudget);
+  return collect(codexFolder,{cacheDirectory,now,cacheScanBudget,limits,clock,cacheClass,unpacked},{readBudget});
 }

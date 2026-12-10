@@ -18,9 +18,11 @@ const object=value=>value!==null && typeof value==='object' && !Array.isArray(va
 
 // keep: markers as strings. A line is parsed only when it holds one of them, which skips the large
 // attachment and request lines without decoding them. A line over maxLineBytes is never parsed:
-// big(text) gets its first and last 64 KB instead.
-export async function readLines(file,{offset=0,keep=[],maxLineBytes=MAX_LINE_BYTES,big=null,final=false,maxBytes=MAX_ZST_BYTES}={},each) {
-  if(isCompressed(file))return readCompressed(file,{keep,maxLineBytes,big,maxBytes},each);
+// big(text) gets its first and last 64 KB instead. With `raw`, each gets the line's bytes (without the
+// newline) instead of the parsed object, for a reader with its own parser. The bytes may be reused after
+// each returns, so a caller that keeps a line copies it.
+export async function readLines(file,{offset=0,keep=[],maxLineBytes=MAX_LINE_BYTES,big=null,final=false,maxBytes=MAX_ZST_BYTES,raw=false}={},each) {
+  if(isCompressed(file))return readCompressed(file,{keep,maxLineBytes,big,maxBytes,raw},each);
   const markers=keep.map(text=>Buffer.from(text));
   const wanted=line=>!markers.length || markers.some(marker=>line.indexOf(marker)>=0);
   let handle;
@@ -31,6 +33,7 @@ export async function readLines(file,{offset=0,keep=[],maxLineBytes=MAX_LINE_BYT
     if(size<offset)return {offset:0,size,shrunk:true};
     const finish=line=>{
       if(!wanted(line))return;
+      if(raw)return each(line);
       let event;
       try {event=JSON.parse(line.toString('utf8'));} catch {return;}
       if(object(event))each(event);
@@ -70,7 +73,7 @@ export async function readLines(file,{offset=0,keep=[],maxLineBytes=MAX_LINE_BYT
       let event=null;
       try {event=JSON.parse(line.toString('utf8'));} catch {}
       if(object(event)) {
-        if(wanted(line))each(event);
+        if(wanted(line))each(raw?line:event);
         done=size;
       }
     }
@@ -89,7 +92,7 @@ export const transcriptBase=file=>file.replace(/\.jsonl(\.zst)?$/,'');
 export class NeedsNewerNode extends Error {constructor() {super('Reading .jsonl.zst needs Node 22.15 or later');this.reason='node-zstd';}}
 export class TooLarge extends Error {constructor() {super('A compressed transcript is larger than the cap');this.reason='too-large';}}
 
-async function readCompressed(file,{keep,maxLineBytes,big,maxBytes},each) {
+async function readCompressed(file,{keep,maxLineBytes,big,maxBytes,raw},each) {
   if(typeof zlib.createZstdDecompress!=='function')throw new NeedsNewerNode();
   let size;
   try {({size}=await fs.stat(file));}
@@ -98,6 +101,7 @@ async function readCompressed(file,{keep,maxLineBytes,big,maxBytes},each) {
   const wanted=line=>!markers.length || markers.some(marker=>line.indexOf(marker)>=0);
   const finish=line=>{
     if(!wanted(line))return;
+    if(raw)return each(line);
     let event;
     try {event=JSON.parse(line.toString('utf8'));} catch {return;}
     if(object(event))each(event);

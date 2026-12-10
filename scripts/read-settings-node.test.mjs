@@ -698,3 +698,74 @@ test('a legacy Codex fork does not count the parent tool calls it copied, cold o
     assert.deepEqual(await collectSettings(logs,{cacheDirectory:cache}),cold,'a warm cache agrees');
   });
 });
+
+// Codex compresses a finished rollout to rollout-<time>-<thread id>.jsonl.zst.
+const zlibModule=(await import('node:zlib')).default;
+const zstd=typeof zlibModule.zstdCompressSync==='function';
+const compressFile=file=>{
+  fs.writeFileSync(`${file}.zst`,zlibModule.zstdCompressSync(fs.readFileSync(file)));
+  fs.unlinkSync(file);
+  return `${file}.zst`;
+};
+function compressedRollouts(logs) {
+  const day=path.join(logs,'sessions','2026','10','30');
+  fs.mkdirSync(day,{recursive:true});fs.mkdirSync(path.join(logs,'archived_sessions'),{recursive:true});
+  const parentId='0199bbbb-0000-7000-8000-000000000001',forkId='0199bbbb-0000-7000-8000-000000000002',oldId='0199bbbb-0000-7000-8000-000000000003';
+  const stamp=offset=>new Date(Date.now()-3600_000+offset*1000).toISOString();
+  const meta=(timestamp,id,extra={})=>({timestamp,type:'session_meta',payload:{id,cwd:'PRIVATE_CWD',history_mode:'legacy',...extra}});
+  const turn=(timestamp,id)=>({timestamp,type:'turn_context',payload:{turn_id:id,model:'gpt-6-astra',effort:'high'}});
+  const message=timestamp=>({timestamp,type:'response_item',payload:{type:'message',role:'user',content:[{type:'input_text',text:'PRIVATE_PROMPT'}]}});
+  const call=(timestamp,id)=>({timestamp,type:'response_item',payload:{type:'function_call',call_id:id,name:'exec_command',arguments:'PRIVATE_ARGUMENTS'}});
+  const tokens=(timestamp,n)=>({...usage(n),timestamp});
+  const parentLines=[meta(stamp(0),parentId),{...settings('high','priority'),timestamp:stamp(0)},turn(stamp(1),'turn-1'),message(stamp(1)),call(stamp(2),'call-1'),tokens(stamp(2),100),tokens(stamp(3),300)];
+  const files=[
+    [path.join(day,`rollout-2026-10-30T10-00-00-${parentId}.jsonl`),parentLines],
+    [path.join(day,`rollout-2026-10-30T10-01-00-${forkId}.jsonl`),[meta(stamp(59),forkId,{forked_from_id:parentId}),...parentLines.map(line=>({...line,timestamp:stamp(60)})),tokens(stamp(61),500)]],
+    [path.join(logs,'archived_sessions',`rollout-2025-01-01T10-00-00-${oldId}.jsonl`),[meta('2025-01-01T10:00:00Z',oldId),tokens('2025-01-01T10:01:00Z',40)]],
+  ];
+  for(const [file,rows] of files)fs.writeFileSync(file,jsonl(rows));
+  return files.map(([file])=>file);
+}
+
+test('a compressed .jsonl.zst rollout reads the same as the plain one, cold and cached',{skip:!zstd&&'this Node has no zstd'},async()=>{
+  await inTemporary(async root=>{
+    const logs=path.join(root,'logs'),cache=privateFolder(path.join(root,'cache'));
+    const files=compressedRollouts(logs);
+    const plain=await collectSettings(logs);
+    assert.ok(sum(plain.profiles)>0&&sum(plain.tokenProfiles)>sum(plain.profiles)&&plain.tools.length>0);
+    for(const file of files)compressFile(file);
+    assert.deepEqual(await collectSettings(logs),plain);
+    assert.deepEqual(await collectSettings(logs,{cacheDirectory:cache}),plain);
+    assert.deepEqual(await collectSettings(logs,{cacheDirectory:cache}),plain,'a warm cache agrees');
+    assert.ok(!fs.readFileSync(path.join(cache,'events.sqlite')).includes('PRIVATE'));
+  });
+});
+
+test('a newer compressed copy of a thread wins over a stale plain copy that is larger on disk',{skip:!zstd&&'this Node has no zstd'},async()=>{
+  await inTemporary(async root=>{
+    const logs=path.join(root,'logs');
+    fs.mkdirSync(path.join(logs,'sessions'),{recursive:true});fs.mkdirSync(path.join(logs,'archived_sessions'));
+    const stamp=now();
+    const meta={type:'session_meta',timestamp:stamp,payload:{id:'0199cccc-0000-7000-8000-000000000001'}};
+    const stale=path.join(logs,'sessions','rollout-2026-10-30T10-00-00-0199cccc-0000-7000-8000-000000000001.jsonl');
+    fs.writeFileSync(stale,jsonl([meta,{...usage(100),timestamp:stamp}]));
+    fs.utimesSync(stale,1,1);
+    const finished=path.join(logs,'archived_sessions',path.basename(stale));
+    fs.writeFileSync(finished,jsonl([meta,{...usage(100),timestamp:stamp},{...usage(300),timestamp:stamp}]));
+    compressFile(finished);
+    assert.ok(fs.statSync(stale).size>fs.statSync(`${finished}.zst`).size);
+    assert.equal(sum((await collectSettings(logs)).profiles),330);
+  });
+});
+
+test('without zstd in Node a compressed rollout makes Codex Unknown, not smaller',{skip:!zstd&&'this Node has no zstd'},async()=>{
+  await inTemporary(async root=>{
+    const logs=path.join(root,'logs');
+    const [file]=compressedRollouts(logs);
+    compressFile(file);
+    const saved=Object.getOwnPropertyDescriptor(zlibModule,'createZstdDecompress');
+    Object.defineProperty(zlibModule,'createZstdDecompress',{...saved,value:undefined});
+    try {await assert.rejects(collectSettings(logs),error=>error.reason==='node-zstd');}
+    finally {Object.defineProperty(zlibModule,'createZstdDecompress',saved);}
+  });
+});
