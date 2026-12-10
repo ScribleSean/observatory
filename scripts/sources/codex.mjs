@@ -1,14 +1,15 @@
-// Codex: <home>/sessions and <home>/archived_sessions hold rollout-<time>-<thread id>.jsonl. A thread
+// Codex: <home>/sessions and <home>/archived_sessions hold rollout-<time>-<thread id>.jsonl, or .jsonl.zst
+// once Codex has compressed a finished rollout. A thread
 // with a parent is a subagent of that parent. Thread names come from <home>/session_index.jsonl.
 import path from 'node:path';
-import {readLines} from './jsonl.mjs';
+import {readLines,isTranscript,transcriptBase} from './jsonl.mjs';
 import {codexTurn,modelName} from './usage.mjs';
 import {addWrite,hashKey,patchFiles,retryState,retryCall,retryResult,retryRuns,shellWrites,repositoryResolver} from './activity.mjs';
 import {workKind} from '../ledger-kinds.mjs';
 import {MAX_FILES,walkFiles,eachLimited,cleanTitle,parseWithCache,notePrompt} from './common.mjs';
 
 const object=value=>value!==null && typeof value==='object' && !Array.isArray(value);
-const THREAD=/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
+const THREAD=/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(?:\.zst)?$/i;
 const KEEP=['"session_meta"','"turn_context"','"event_msg"','"function_call','"custom_tool_call'];
 
 export const STATE_VERSION=2;
@@ -130,7 +131,7 @@ export function codexEvent(state,event,{resolve,home}) {
 }
 
 const parseFile=(file,info,{cache,resolve,home})=>parseWithCache(file,info,{cache,keep:KEEP,
-  fresh:()=>newState(THREAD.exec(file)?.[1].toLowerCase() ?? path.basename(file,'.jsonl')),
+  fresh:()=>newState(THREAD.exec(file)?.[1].toLowerCase() ?? transcriptBase(path.basename(file))),
   each:(state,event)=>codexEvent(state,event,{resolve,home})});
 
 async function threadNames(folder) {
@@ -148,7 +149,7 @@ export async function readCodexSessions(folder,{since,cache,home,platform=proces
   const recent=[],byThread=new Map();
   for(const name of ['sessions','archived_sessions']) {
     const older=[];
-    const found=await walkFiles(path.join(folder,name),{since,match:name=>name.endsWith('.jsonl'),maxFiles,older});
+    const found=await walkFiles(path.join(folder,name),{since,match:isTranscript,maxFiles,older});
     recent.push(...found);
     for(const entry of [...found,...older].sort((a,b)=>a.file.localeCompare(b.file))) {
       const thread=THREAD.exec(entry.file)?.[1].toLowerCase();

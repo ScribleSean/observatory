@@ -3,6 +3,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {claudeRequest} from './usage.mjs';
+import {isTranscript,transcriptBase} from './jsonl.mjs';
 import {FILE_TOOLS,addWrite,retryState,retryCall,retryResult,retryRuns,shellWrites,repositoryResolver} from './activity.mjs';
 import {workKind} from '../ledger-kinds.mjs';
 import {MAX_FILES,walkFiles,eachLimited,cleanTitle,parseWithCache,notePrompt} from './common.mjs';
@@ -101,7 +102,7 @@ const parseFile=(file,info,{cache,resolve,home,agent})=>parseWithCache(file,info
 // Every session with a file written at or after `since`, with its subagents.
 export async function readClaudeSessions(folder,{since,cache,home,platform=process.platform,deadline=Infinity,concurrency=8,maxFiles=MAX_FILES}) {
   const resolve=repositoryResolver(home,platform);
-  const files=await walkFiles(path.join(folder,'projects'),{since,match:name=>name.endsWith('.jsonl'),maxFiles});
+  const files=await walkFiles(path.join(folder,'projects'),{since,match:isTranscript,maxFiles});
   const sessions=new Map();
   const sessionOf=id=>{
     let row=sessions.get(id);
@@ -110,7 +111,7 @@ export async function readClaudeSessions(folder,{since,cache,home,platform=proce
   };
   await eachLimited(files,concurrency,deadline,async ({file,info})=>{
     const inSubagents=path.basename(path.dirname(file))==='subagents';
-    const name=path.basename(file,'.jsonl');
+    const name=transcriptBase(path.basename(file));
     if(inSubagents) {
       const owner=path.basename(path.dirname(path.dirname(file)));
       const agent=name.replace(/^agent-/,'');

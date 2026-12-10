@@ -352,3 +352,53 @@ test('Claude: a request with no prompt caching may leave out its cache counts, a
     assert.deepEqual(session.requests.find(request=>request.key==='m1').values,[500,0,0,120]);
   });
 });
+
+const zstd=typeof (await import('node:zlib')).zstdCompressSync==='function';
+const compress=async file=>{
+  const {zstdCompressSync}=await import('node:zlib');
+  const {rm}=await import('node:fs/promises');
+  await writeFile(`${file}.zst`,zstdCompressSync(await readFile(file)));
+  await rm(file);
+  return `${file}.zst`;
+};
+
+test('Codex and Claude: a compressed .jsonl.zst transcript reads the same as the plain one, and an archived copy counts once',{skip:!zstd && 'this Node has no zstd'},async()=>{
+  await withFolder(async home=>{
+    const thread='33333333-3333-4333-8333-333333333333';
+    const events=[
+      {type:'session_meta',timestamp:iso(T),payload:{id:thread,cwd:home,source:'cli'}},
+      {type:'turn_context',timestamp:iso(T),payload:{model:'gpt-6-sol',cwd:home}},
+      codexToken(T+MIN,[1000,800,50],[1000,800,50]),
+      codexToken(T+2*MIN,[1500,1100,80],[500,300,30]),
+    ];
+    const plainHome=path.join(home,'plain'),zstHome=path.join(home,'zst');
+    await writeCodex(plainHome,thread,events);
+    const file=await compress(await writeCodex(zstHome,thread,events));
+    // Codex moves a finished rollout to archived_sessions. A copy left in both places counts once.
+    const archived=path.join(zstHome,'.codex','archived_sessions',path.basename(file));
+    await mkdir(path.dirname(archived),{recursive:true});
+    await writeFile(archived,await readFile(file));
+    await writeClaude(plainHome,'-code-z','cz',[claudePrompt({at:T,cwd:home}),claudeAssistant({id:'z1',at:T+MIN,cwd:home})],
+      {subagents:[{id:'a9',meta:{agentType:'Explore',description:'Look'},events:[claudeAssistant({id:'z2',at:T+MIN,cwd:home,agentId:'a9'})]}]});
+    await writeClaude(zstHome,'-code-z','cz',[claudePrompt({at:T,cwd:home}),claudeAssistant({id:'z1',at:T+MIN,cwd:home})],
+      {subagents:[{id:'a9',meta:{agentType:'Explore',description:'Look'},events:[claudeAssistant({id:'z2',at:T+MIN,cwd:home,agentId:'a9'})]}]});
+    await compress(path.join(zstHome,'.claude','projects','-code-z','cz.jsonl'));
+    const shape=result=>result.tools.map(tool=>tool.sessions.map(session=>[session.id,session.unknownTokens,
+      session.requests.map(request=>[request.model,request.values,request.agent]).sort(byJson)]));
+    const plain=await read(plainHome),zst=await read(zstHome);
+    assert.deepEqual(shape(zst),shape(plain));
+    assert.equal(claudeOf(zst).sessions.length,1,'a compressed main transcript and its subagents stay one session');
+    assert.equal(codexOf(zst).sessions[0].requests.length,2);
+  });
+});
+
+test('a compressed transcript larger than the cap makes its tool Unknown, not smaller',{skip:!zstd && 'this Node has no zstd'},async()=>{
+  const {readLines}=await import('../scripts/sources/jsonl.mjs');
+  await withFolder(async home=>{
+    const file=await compress(await writeCodex(home,'44444444-4444-4444-8444-444444444444',[codexToken(T,[1,0,1],[1,0,1])]));
+    await assert.rejects(readLines(file,{maxBytes:10},()=>{}),error=>error.reason==='too-large');
+    let seen=0;
+    await readLines(file,{},()=>seen++);
+    assert.equal(seen,1);
+  });
+});

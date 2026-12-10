@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {readLines} from './jsonl.mjs';
+import {readLines,isCompressed} from './jsonl.mjs';
 import {workKind} from '../ledger-kinds.mjs';
 export {cleanTitle} from './pure.mjs';
 
@@ -80,7 +80,8 @@ async function markOf(file,offset) {
 export async function parseWithCache(file,info,{cache,fresh,keep,each,big=null,now=Date.now()}) {
   const saved=cache.lookup(file,info);
   if(saved?.unchanged)return saved.state;
-  const resume=saved && saved.mark && saved.mark===await markOf(file,saved.offset)?saved:null;
+  // A compressed file cannot be resumed: it is read again from the start when it changes.
+  const resume=!isCompressed(file) && saved && saved.mark && saved.mark===await markOf(file,saved.offset)?saved:null;
   const state=resume?.state ?? fresh();
   const final=now-info.mtimeMs>=QUIET_MS;
   const {offset}=await readLines(file,{offset:resume?.offset ?? 0,keep,final,big:big && (text=>big(state,text))},event=>each(state,event));
