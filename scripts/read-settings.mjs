@@ -690,32 +690,38 @@ export function openForReading(file) {
   return fd;
 }
 
-// Codex compresses a finished rollout to .jsonl.zst. The reads here are synchronous, so collectSettings
-// decompresses each one first through the shared stream reader and keeps only its first line and the
-// lines that can hold an event this reader uses. A compressed file has no offsets, so it is read whole.
-const KEEP=['session_meta','turn_context','token_count','function_call','custom_tool_call','thread_settings_applied'].map(text=>Buffer.from(text));
+// Codex compresses a finished rollout to .jsonl.zst. A compressed file has no offsets, so it is read whole.
+// collectSettings first reads only the first line of each one, for its thread and lineage. A rollout whose
+// events are needed is decompressed later, one at a time, and only when a cache has no events for it.
+// The markers are quoted JSON strings, so "function_call" does not match a function_call_output line,
+// which holds a tool's output and is most of a rollout.
+const KEEP=['session_meta','turn_context','token_count','function_call','custom_tool_call','thread_settings_applied'].map(text=>Buffer.from(`"${text}"`));
+export const keepsLine=line=>KEEP.some(marker=>line.indexOf(marker)>=0);
 export const compressed=file=>isCompressed(windows?file.toLowerCase():file);
-// Reads a compressed rollout's lines, or with whole false only its first line, then stops the stream.
 class Enough extends Error {}
-async function unpackFile(file,limits,readBudget,whole) {
+// collect charges this first line to the read budget, as it does for a plain log.
+async function firstLine(file,limits) {
   const info=fs.statSync(file,{bigint:true});
-  const lines=[];
-  let first=Buffer.alloc(0),long=false,index=0;
-  // A line over maxLineBytes is skipped, as in a plain file, and charged at least that much.
-  const big=()=>{
-    readBudget.charge(limits.maxLineBytes+1);
-    if(index++===0) {long=true;if(!whole)throw new Enough();}
-  };
+  let first=Buffer.alloc(0),long=false;
   try {
-    await readLines(file,{raw:true,maxLineBytes:limits.maxLineBytes,big},line=>{
-      readBudget.charge(line.length+1);
-      if(index++===0) {
-        first=Buffer.from(line);long=line.length+1>limits.firstLineBytes;lines.push(first);
-        if(!whole)throw new Enough();
-      } else if(KEEP.some(marker=>line.indexOf(marker)>=0))lines.push(Buffer.from(line));
+    await readLines(file,{raw:true,maxLineBytes:limits.maxLineBytes,big:()=>{long=true;throw new Enough();}},line=>{
+      first=Buffer.from(line);long=line.length+1>limits.firstLineBytes;
+      throw new Enough();
     });
   } catch(error) {if(!(error instanceof Enough))throw error;}
-  return {info,first,long,lines,whole};
+  return {info,first,long,whole:false};
+}
+// Decompresses a rollout whole and gives its first line and the lines this reader uses. Each decompressed
+// line is charged here once. A line over maxLineBytes is skipped, as in a plain file, and charged at least that much.
+export async function compressedLines(file,limits,readBudget) {
+  const lines=[];
+  let index=0;
+  const big=()=>{readBudget.charge(limits.maxLineBytes+1);index+=1;};
+  await readLines(file,{raw:true,maxLineBytes:limits.maxLineBytes,big},line=>{
+    readBudget.charge(line.length+1);
+    if(index++===0||keepsLine(line))lines.push(Buffer.from(line));
+  });
+  return lines;
 }
 function metaOf(first) {
   try {
@@ -732,12 +738,13 @@ async function unpack(root,limits,readBudget,cutoffMs) {
   for(const file of candidateFiles(root,limits,readBudget)) {
     if(fs.lstatSync(file).isSymbolicLink()||!within(realpath(file),root))continue;
     if(!compressed(file)) {plain.push(file);continue;}
-    const recent=Number(fs.statSync(file,{bigint:true}).mtimeNs/1000000n)>=cutoffMs;
-    const entry=await unpackFile(file,limits,readBudget,recent);
+    readBudget.check();
+    const entry=await firstLine(file,limits);
+    entry.whole=Number(entry.info.mtimeNs/1000000n)>=cutoffMs;
     unpacked.set(file,entry);
     const payload=metaOf(entry.first);
     if(typeof payload.id==='string'&&payload.id)byThread.set(payload.id,[...(byThread.get(payload.id)??[]),file]);
-    if(recent)wanted.push(...parentsOf(payload));
+    if(entry.whole)wanted.push(...parentsOf(payload));
   }
   // A plain log is always read whole, so its parents are wanted. collect charges this first line when it reads it.
   if(unpacked.size)for(const file of plain) {
@@ -750,9 +757,9 @@ async function unpack(root,limits,readBudget,cutoffMs) {
   }
   while(wanted.length) {
     for(const file of byThread.get(wanted.pop())??[]) {
-      if(unpacked.get(file).whole)continue;
-      const entry=await unpackFile(file,limits,readBudget,true);
-      unpacked.set(file,entry);
+      const entry=unpacked.get(file);
+      if(entry.whole)continue;
+      entry.whole=true;
       wanted.push(...parentsOf(metaOf(entry.first)));
     }
   }
@@ -764,18 +771,17 @@ export function unpackedLines(unpacked,file) {
   return entry;
 }
 
-function* fileEvents(file,readBudget,limits,unpacked) {
-  if(compressed(file)) {
-    for(const line of unpackedLines(unpacked,file).lines) {
-      readBudget.check();
-      readBudget.charge(line.length+1);
-      let row;
-      try {row=pyLoads(decodeUtf8(line));}
-      catch(error) {if(error instanceof ValueError)continue;throw error;}
-      if(isDict(row))yield row;
-    }
-    return;
+function* lineRows(lines,readBudget) {
+  for(const line of lines) {
+    readBudget.check();
+    let row;
+    try {row=pyLoads(decodeUtf8(line));}
+    catch(error) {if(error instanceof ValueError)continue;throw error;}
+    if(isDict(row))yield row;
   }
+}
+
+function* fileEvents(file,readBudget,limits) {
   const fd=openForReading(file);
   try {
     const reader=new LineReader(fd);
@@ -797,37 +803,54 @@ function* fileEvents(file,readBudget,limits,unpacked) {
   } finally {fs.closeSync(fd);}
 }
 
-function summarizeSessions(sessions,cutoff,cache,lineages,readBudget,limits,unpacked) {
+// A compressed rollout is decompressed only here, one at a time, and its lines are let go once summarized.
+async function summarizeSessions(sessions,cutoff,cache,lineages,readBudget,limits,unpacked) {
   const profiles=new Map(),tools=new Map(),retained=new Map(),seen=new Map(),hourTotals=new Map();
   const events=identity=>{
     const {file,info}=sessions.get(identity);
-    return cache?cache.events(file,info):fileEvents(file,readBudget,limits,unpacked);
+    return cache?cache.events(file,info):fileEvents(file,readBudget,limits);
+  };
+  const load=async identity=>{
+    const {file,info}=sessions.get(identity);
+    if(!compressed(file))return events(identity);
+    const {first,whole}=unpackedLines(unpacked,file);
+    if(!whole)return cache?cache.firstEvents(file,info,first):lineRows([first],readBudget);
+    const read=()=>compressedLines(file,limits,readBudget);
+    return cache?cache.compressedEvents(file,info,read):lineRows(await read(),readBudget);
   };
   const byHash=cache?new Map([...sessions.keys()].map(identity=>[sha256Hex(identity),identity])):null;
   const totals=new Map();
   const copiedTotals=id=>{
     const identity=typeof id!=='string'?null:byHash?byHash.get(id):sessions.has(id)?id:null;
     if(identity===null||identity===undefined)throw new ValueError('Forked Codex log without its parent; complete report unavailable');
-    // A parent read only for its first line cannot say which turns were copied, so the report is Unknown.
+    // A compressed parent's totals are read before summarize starts. A parent read only for its first line,
+    // or one the fork does not name, cannot say which turns were copied, so the report is Unknown.
     const {file}=sessions.get(identity);
-    if(compressed(file)&&!unpackedLines(unpacked,file).whole)throw new ValueError('Forked Codex log without its parent; complete report unavailable');
-    if(!totals.has(identity)) {
-      const found={totals:new Set(),calls:new Set()};
-      for(const event of events(identity)) {
-        readBudget?.check();
-        const current=runningTotal(event);
-        if(current!==null)found.totals.add(JSON.stringify(current));
-        const callId=toolCallId(event);
-        if(callId!==null)found.calls.add(callId);
-      }
-      totals.set(identity,found);
-    }
+    if(compressed(file)&&!totals.has(identity))throw new ValueError('Forked Codex log without its parent; complete report unavailable');
+    if(!totals.has(identity))totals.set(identity,totalsOf(events(identity)));
     return totals.get(identity);
+  };
+  const totalsOf=list=>{
+    const found={totals:new Set(),calls:new Set()};
+    for(const event of list) {
+      readBudget?.check();
+      const current=runningTotal(event);
+      if(current!==null)found.totals.add(JSON.stringify(current));
+      const callId=toolCallId(event);
+      if(callId!==null)found.calls.add(callId);
+    }
+    return found;
   };
   for(const identity of [...sessions.keys()].sort(compareText)) {
     const root=lineages.get(identity);
     if(!seen.has(root))seen.set(root,new Set());
-    const [rows,calls]=summarize(events(identity),cutoff,{retained,seen:seen.get(root),hourTotals,readBudget,copiedTotals});
+    // summarize asks for a parent's totals as it goes, so a compressed parent is read before it starts.
+    for(const parent of sessions.get(identity).parents) {
+      const saved=sessions.get(parent);
+      if(saved&&!totals.has(parent)&&compressed(saved.file)&&unpackedLines(unpacked,saved.file).whole)
+        totals.set(parent,totalsOf(await load(parent)));
+    }
+    const [rows,calls]=summarize(await load(identity),cutoff,{retained,seen:seen.get(root),hourTotals,readBudget,copiedTotals});
     for(const row of rows) {
       const key=JSON.stringify([row.date,row.model,row.effort,row.speed]);
       if(!profiles.has(key))profiles.set(key,row);
@@ -896,7 +919,7 @@ function better(next,saved) {
   return next.info.size>saved.info.size;
 }
 
-function collect(folder,options,{retryCache=true,cacheBudget=null,readBudget=null}={}) {
+async function collect(folder,options,{retryCache=true,cacheBudget=null,readBudget=null}={}) {
   const {limits,now,cacheDirectory,cacheScanBudget,cacheClass,unpacked}=options;
   readBudget??=new ReadBudget({limits,clock:options.clock});
   readBudget.check();
@@ -939,7 +962,7 @@ function collect(folder,options,{retryCache=true,cacheBudget=null,readBudget=nul
     let identity=isDict(payload)?get(payload,'id'):null;
     identity=typeof identity==='string'&&identity?identity:file;
     if(!sessions.has(identity)||better({file,info},sessions.get(identity))) {
-      sessions.set(identity,{file,info});
+      sessions.set(identity,{file,info,parents:isDict(payload)?parentsOf(payload):[]});
       selectedMetadata.set(identity,isDict(payload)?payload:{});
     }
   }
@@ -955,17 +978,17 @@ function collect(folder,options,{retryCache=true,cacheBudget=null,readBudget=nul
   }
   const budget=cacheBudget??cacheScanBudget??limits.maxTotalBytes;
   const cache=pyTruthy(cacheDirectory)?new cacheClass(cacheDirectory,budget,{limits}):null;
-  if(cache) {cache.readBudget=readBudget;cache.unpacked=unpacked;}
+  if(cache)cache.readBudget=readBudget;
   let completed=false;
   let summary;
   try {
-    summary=summarizeSessions(sessions,cutoff,cache,new Map([...sessions.keys()].map(identity=>[identity,lineage(identity)])),readBudget,limits,unpacked);
+    summary=await summarizeSessions(sessions,cutoff,cache,new Map([...sessions.keys()].map(identity=>[identity,lineage(identity)])),readBudget,limits,unpacked);
     completed=true;
   } finally {
     cache?.close({completed});
   }
   if(cache?.pending) {
-    if(retryCache&&cache.remaining>0)return collect(folder,options,{retryCache:false,cacheBudget:cache.remaining,readBudget});
+    if(retryCache&&cache.remaining>0)return await collect(folder,options,{retryCache:false,cacheBudget:cache.remaining,readBudget});
     throw new ValueError('Private Codex cache warming; complete report unavailable');
   }
   const {profiles,tools,retained,hourTotals}=summary;

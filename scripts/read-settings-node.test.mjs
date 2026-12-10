@@ -808,3 +808,65 @@ test('without zstd in Node a compressed rollout makes Codex Unknown, not smaller
     finally {Object.defineProperty(zlibModule,'createZstdDecompress',saved);}
   });
 });
+
+// A rollout whose bulk is tool output, as a long Codex session is.
+function heavyRollout(logs) {
+  const day=path.join(logs,'sessions','2026','12','01');
+  fs.mkdirSync(day,{recursive:true});fs.mkdirSync(path.join(logs,'archived_sessions'),{recursive:true});
+  const id='0199dddd-0000-7000-8000-000000000001';
+  const stamp=offset=>new Date(Date.now()-3600_000+offset*1000).toISOString();
+  const rows=[{timestamp:stamp(0),type:'session_meta',payload:{id}},{...settings('high','priority'),timestamp:stamp(0)},
+    {timestamp:stamp(1),type:'turn_context',payload:{turn_id:'turn-1',model:'gpt-6-astra',effort:'high'}}];
+  for(let index=0;index<40;index++) {
+    rows.push({timestamp:stamp(2+index),type:'response_item',payload:{type:'function_call',call_id:`call-${index}`,name:'exec_command',arguments:'{}'}});
+    rows.push({timestamp:stamp(2+index),type:'response_item',payload:{type:'function_call_output',call_id:`call-${index}`,output:'x'.repeat(100_000)}});
+    rows.push({...usage(100*(index+1)),timestamp:stamp(2+index)});
+  }
+  const file=path.join(day,`rollout-2026-12-01T00-00-00-${id}.jsonl`);
+  fs.writeFileSync(file,jsonl(rows));
+  return file;
+}
+
+test('a compressed rollout of large tool outputs fits the same read budget as the plain one',{skip:!zstd&&'this Node has no zstd'},async()=>{
+  await inTemporary(async root=>{
+    const logs=path.join(root,'logs'),cache=privateFolder(path.join(root,'cache'));
+    const file=heavyRollout(logs);
+    const limits={maxTotalBytes:Math.floor(1.5*fs.statSync(file).size)};
+    const plain=await collectSettings(logs,{limits});
+    assert.equal(plain.tools.reduce((n,row)=>n+row.count,0),40);
+    compressFile(file);
+    assert.deepEqual(await collectSettings(logs,{limits}),plain);
+    assert.deepEqual(await collectSettings(logs,{limits,cacheDirectory:cache}),plain);
+  });
+});
+
+test('a warm cache does not read a compressed rollout whole again',{skip:!zstd&&'this Node has no zstd'},async()=>{
+  await inTemporary(async root=>{
+    const logs=path.join(root,'logs'),cache=privateFolder(path.join(root,'cache'));
+    const file=heavyRollout(logs);
+    const size=fs.statSync(file).size;
+    const cold=await collectSettings(logs,{cacheDirectory:cache});
+    compressFile(file);
+    assert.deepEqual(await collectSettings(logs,{cacheDirectory:cache}),cold);
+    // Count the decompressions that ran to the end of a file.
+    const saved=Object.getOwnPropertyDescriptor(zlibModule,'createZstdDecompress');
+    let whole=0;
+    Object.defineProperty(zlibModule,'createZstdDecompress',{...saved,value:(...options)=>saved.value(...options).on('end',()=>{whole+=1;})});
+    try {
+      assert.deepEqual(await collectSettings(logs,{cacheDirectory:cache,limits:{maxTotalBytes:Math.floor(size/2)}}),cold);
+    } finally {Object.defineProperty(zlibModule,'createZstdDecompress',saved);}
+    assert.equal(whole,0);
+  });
+});
+
+test('a compressed rollout keeps the lines of the events it uses, not tool output',async()=>{
+  const {keepsLine}=await import('./read-settings.mjs');
+  assert.equal(typeof keepsLine,'function');
+  const line=row=>Buffer.from(JSON.stringify(row));
+  assert.ok(keepsLine(line({type:'response_item',payload:{type:'function_call',call_id:'a',name:'exec_command'}})));
+  assert.ok(keepsLine(line({type:'response_item',payload:{type:'custom_tool_call',call_id:'a',name:'apply_patch'}})));
+  assert.ok(keepsLine(line(usage(100))));
+  assert.ok(keepsLine(line(settings('high','priority'))));
+  assert.ok(!keepsLine(line({type:'response_item',payload:{type:'function_call_output',call_id:'a',output:'function_call token_count'}})));
+  assert.ok(!keepsLine(line({type:'response_item',payload:{type:'custom_tool_call_output',call_id:'a',output:'"function_call"'}})));
+});

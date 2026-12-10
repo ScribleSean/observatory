@@ -4,8 +4,8 @@ import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {
   DEFAULT_LIMITS,DEFAULT_SCAN_BYTES,EFFORTS,FIELDS,LineReader,PyTypeError,TIERS,ValueError,
-  compressed,cpLen,get,has,inEfforts,isDict,isoformat,label,number,openForReading,parseIsoformat,pyDumps,pyEqual,
-  pyLoads,pyLoadsBytes,sha256Hex,toolIdentifier,unpackedLines,validEvent,
+  cpLen,get,has,inEfforts,isDict,isoformat,label,number,openForReading,parseIsoformat,pyDumps,pyEqual,
+  pyLoads,pyLoadsBytes,sha256Hex,toolIdentifier,validEvent,
 } from './read-settings.mjs';
 
 const HEX64=/^[a-f0-9]{64}$/;
@@ -136,7 +136,6 @@ export class SettingsCache {
     if(!canonical)throw new ValueError('Unsafe cache directory');
     if(!windows&&mode(fs.statSync(directory))&0o077)throw new ValueError('Unsafe cache permissions');
     this.readBudget=null;
-    this.unpacked=null;
     this.remaining=budget;
     this.used=new Set();
     this.pending=false;
@@ -196,20 +195,18 @@ export class SettingsCache {
     return pyDumps(values);
   }
 
-  events(file,expected) {
+  // The saved events of a file whose signature still matches, or events null when the file must be read.
+  // A file that changed since collect saw it marks the cache pending and gives no events.
+  lookup(file,expected) {
     this.readBudget?.check();
-    const {maxLineBytes,maxLines,maxRetainedBytes}=this.limits;
+    const {maxLines,maxRetainedBytes}=this.limits;
     const key=sha256Hex('2\0'+String(file));
     this.used.add(key);
     const signature=SettingsCache.signature(expected);
     if(SettingsCache.signature(fs.statSync(file,{bigint:true}))!==signature) {
       this.pending=true;
-      return [];
+      return {key,signature,events:[]};
     }
-    // An old compressed rollout read for its first line only is neither cached nor taken from the cache,
-    // so a cold and a warm read agree.
-    if(compressed(file)&&!unpackedLines(this.unpacked,file).whole)
-      return unpackedLines(this.unpacked,file).lines.map(line=>safeLine(line)).filter(event=>event!==null);
     const row=this.db.prepare('SELECT signature, data FROM events WHERE key=?').get(key);
     if(row&&row.signature===signature) {
       const data=row.data;
@@ -235,36 +232,80 @@ export class SettingsCache {
         }
         if(valid) {
           this.hits+=1;
-          return saved;
+          return {key,signature,events:saved};
         }
       }
     }
+    return {key,signature,events:null};
+  }
+
+  // Takes a file's size from the scan budget, or marks the cache pending when too little is left.
+  reserve(expected) {
     const size=Number(expected.size);
     if(size>this.remaining) {
       this.pending=true;
-      return [];
+      return false;
     }
     this.remaining-=size;
     this.scannedBytes+=size;
+    return true;
+  }
+
+  collector() {
     const events=[];
     let retained=0;
     const keep=line=>{
       const safe=safeLine(line);
       if(safe===null)return;
       retained+=pyDumps(safe).length;
-      if(retained>maxRetainedBytes)throw new ValueError('Private event cache entry limit');
+      if(retained>this.limits.maxRetainedBytes)throw new ValueError('Private event cache entry limit');
       events.push(safe);
     };
-    // A compressed rollout was decompressed once by collectSettings, and its signature checked above.
-    if(compressed(file)) {
-      for(const line of unpackedLines(this.unpacked,file).lines) {
-        this.readBudget?.check();
-        this.readBudget?.charge(line.length+1);
-        keep(line);
-      }
-      this.store(key,signature,events);
-      return events;
+    return {events,keep};
+  }
+
+  // An old compressed rollout read for its first line only is neither cached nor taken from the cache,
+  // so a cold and a warm read agree.
+  firstEvents(file,expected,first) {
+    this.readBudget?.check();
+    this.used.add(sha256Hex('2\0'+String(file)));
+    if(SettingsCache.signature(fs.statSync(file,{bigint:true}))!==SettingsCache.signature(expected)) {
+      this.pending=true;
+      return [];
     }
+    const {events,keep}=this.collector();
+    keep(first);
+    return events;
+  }
+
+  // A compressed rollout is decompressed by read only when no events are saved for its signature.
+  // read charges the read budget for every byte it decompresses.
+  async compressedEvents(file,expected,read) {
+    const found=this.lookup(file,expected);
+    if(found.events!==null)return found.events;
+    if(!this.reserve(expected))return [];
+    const lines=await read();
+    if(SettingsCache.signature(fs.statSync(file,{bigint:true}))!==found.signature) {
+      this.pending=true;
+      return [];
+    }
+    const {events,keep}=this.collector();
+    for(const line of lines) {
+      this.readBudget?.check();
+      keep(line);
+    }
+    this.store(found.key,found.signature,events);
+    return events;
+  }
+
+  events(file,expected) {
+    const found=this.lookup(file,expected);
+    if(found.events!==null)return found.events;
+    const {key,signature}=found;
+    if(!this.reserve(expected))return [];
+    const {maxLineBytes}=this.limits;
+    const size=Number(expected.size);
+    const {events,keep}=this.collector();
     const fd=openForReading(file);
     try {
       if(SettingsCache.signature(fs.fstatSync(fd,{bigint:true}))!==signature) {
