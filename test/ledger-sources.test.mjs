@@ -439,3 +439,20 @@ test('Codex: the request ledger wins over running totals from where it starts, c
     assert.equal(kept.find(request=>request.values[1]===800).speed,null,'before the tier was set');
   });
 });
+
+test('Claude: 1-hour cache writes and the fast tier are read, and a 1-hour count above the write total is unreadable',async()=>{
+  await withFolder(async home=>{
+    const event=(id,usage)=>{const line=claudeAssistant({id,at:T+MIN,cwd:home,usage:[10,100,1000,20]});Object.assign(line.message.usage,usage);return line;};
+    await writeClaude(home,'-code-hour','s1',[claudePrompt({at:T,cwd:home}),
+      event('h1',{cache_creation:{ephemeral_5m_input_tokens:400,ephemeral_1h_input_tokens:600},speed:'fast'}),
+      event('h2',{}),
+    ]);
+    await writeClaude(home,'-code-bad','s2',[claudePrompt({at:T,cwd:home}),event('h3',{cache_creation:{ephemeral_1h_input_tokens:5000}})]);
+    const sessions=claudeOf(await read(home)).sessions;
+    const requests=sessions.find(session=>session.id==='s1').requests;
+    const h1=requests.find(request=>request.key==='h1'),h2=requests.find(request=>request.key==='h2');
+    assert.deepEqual([h1.cacheWrite1h,h1.speed],[600,'fast']);
+    assert.deepEqual([h2.cacheWrite1h,h2.speed],[0,null]);
+    assert.equal(sessions.find(session=>session.id==='s2').unknownTokens,true);
+  });
+});

@@ -7,9 +7,13 @@ import { loadPrices, prices } from './price-table.mjs';
 const entry = () => ({ input: 1, cachedInput: 0, cacheWrite: 2, output: 3 });
 const fixture = () => ({ source: 'https://example.com/prices', checkedOn: '2026-10-14', models: { synthetic: entry() } });
 
+// The shipped data with each model's dated changes applied: the current price.
+const current = raw => ({ ...raw, models: Object.fromEntries(Object.entries(raw.models).map(([model, { changes = [], ...base }]) =>
+  [model, changes.reduce((price, { from: _from, ...changed }) => ({ ...price, ...changed }), base)])) });
+
 test('accepts the shipped price data', () => {
-  assert.deepEqual(loadPrices(rawPrices), rawPrices);
-  assert.deepEqual(prices, rawPrices);
+  assert.deepEqual(loadPrices(rawPrices), current(rawPrices));
+  assert.deepEqual(prices, current(rawPrices));
 });
 
 const invalidCases = [
@@ -87,4 +91,30 @@ test('all fixture models are priced or deliberately unpriced', () => {
   }
   const missing = [...names].filter(name => !Object.hasOwn(prices.models, name) && !deliberatelyUnpriced.has(name)).sort((a, b) => a.localeCompare(b));
   assert.deepEqual(missing, [], `Unpriced fixture models: ${missing.join(', ')}`);
+});
+
+test('a model may give a 1-hour cache write rate and a fast multiplier, and the ledger prices them', async () => {
+  const {priced} = await import('./ledger.mjs');
+  const base = {key: 'a', at: 0, model: 'claude-opus-5-5', values: [1_000_000, 0, 1_000_000, 0], agent: null};
+  const price = request => [...priced([{id: 's', first: 0, requests: [request]}]).values()][0][0].usd;
+  // Opus 5.5: $4 input, $5 a 5-minute write, $8 a 1-hour write, fast at 2x.
+  assert.equal(price(base), 9);
+  assert.equal(price({...base, cacheWrite1h: 1_000_000}), 12);
+  assert.equal(price({...base, cacheWrite1h: 1_000_000, speed: 'fast'}), 24);
+  assert.throws(() => loadPrices({source: 'https://example.com', checkedOn: '2026-01-01', models: {m: {input: 1, cachedInput: 1, cacheWrite: 1, output: 1, fastMultiplier: -1}}}));
+  assert.equal(loadPrices({source: 'https://example.com', checkedOn: '2026-01-01', models: {m: {input: 1, cachedInput: 1, cacheWrite: 1, output: 1, cacheWrite1h: 2}}}).models.m.cacheWrite1h, 2);
+});
+
+test('a dated price change applies from its date on, and requests before it keep the old price', async () => {
+  const table = loadPrices({source: 'https://example.com', checkedOn: '2026-12-10', models: {m: {input: 4, cachedInput: 0, cacheWrite: 0, output: 20,
+    changes: [{from: '2026-12-10', input: 5, output: 30}]}}});
+  assert.deepEqual([table.models.m.input, table.models.m.output], [5, 30], 'the current price is the latest');
+  assert.deepEqual(table.history.m.map(period => [period.from, period.price.input]), [[null, 4], ['2026-12-10', 5]]);
+  for (const bad of [[{from: '2026-12-10'}], [{from: 'soon', input: 1}], [{from: '2026-12-10', input: 1}, {from: '2026-12-01', input: 2}], [{from: '2026-12-10', input: -1}]])
+    assert.throws(() => loadPrices({source: 'https://example.com', checkedOn: '2026-12-10', models: {m: {input: 4, cachedInput: 0, cacheWrite: 0, output: 20, changes: bad}}}));
+  const {priced} = await import('./ledger.mjs');
+  const request = at => ({key: `k${at}`, at, model: 'gpt-5.6', values: [1_000_000, 0, 0, 1_000_000], agent: null});
+  const price = at => [...priced([{id: 's', first: 0, requests: [request(at)]}]).values()][0][0].usd;
+  assert.equal(price(Date.parse('2026-12-01T12:00:00Z')), 24);
+  assert.equal(price(Date.parse('2026-12-11T12:00:00Z')), 35);
 });

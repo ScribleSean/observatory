@@ -71,7 +71,8 @@ test('prototype property names are excluded', () => {
 
 test('Codex daybreak models have a public API price', () => {
   const row = { model: 'gpt-daybreak-blue-latest', inferred: false, inputTokens: 1e6, cacheReadTokens: 1e6, cacheCreationTokens: 0, outputTokens: 1e6, totalTokens: 3e6 };
-  assert.equal(estimate([row]).usd, 4 + 0.4 + 20);
+  // The current price (it changed on 2026-12-10, scripts/price-data.mjs).
+  assert.equal(estimate([row]).usd, 5 + 0.5 + 30);
   assert.equal(estimate([{ ...row, model: 'gpt-daybreak-red-latest' }]).usd, 12.5 + 1.25 + 75);
 });
 

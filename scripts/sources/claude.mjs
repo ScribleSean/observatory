@@ -15,7 +15,8 @@ const KEEP=['"type":"assistant"','"type":"user"','"type":"custom-title"','"type"
 // from its first and last 64 KB without parsing it.
 const RESULT_IDS=/"tool_use_id":"([^"]{1,128})"/g;
 
-export const STATE_VERSION=2;
+// 3: 1-hour cache writes and the fast tier.
+export const STATE_VERSION=3;
 
 function newState(agent) {
   return {agent,title:null,first:null,last:null,req:{},stop:null,lastRole:null,cwd:null,
@@ -49,7 +50,7 @@ export function claudeEvent(state,event,{resolve,home}) {
       const prior=state.req[request.id];
       const agent=state.agent ?? (event.isSidechain===true && typeof event.agentId==='string'?event.agentId:null);
       if(!prior || prior[2]+prior[3]+prior[4]+prior[5]<request.total)
-        state.req[request.id]=[prior?Math.min(prior[0],at):at,request.model,...request.values,agent];
+        state.req[request.id]=[prior?Math.min(prior[0],at):at,request.model,...request.values,agent,request.cacheWrite1h,request.speed];
     }
     if(typeof event.message.stop_reason==='string')state.stop=event.message.stop_reason;
     state.lastRole='assistant';
@@ -134,8 +135,8 @@ export async function readClaudeSessions(folder,{since,cache,home,platform=proce
 function toRecord({id,main,agents},resolve) {
   const states=[...(main?[main]:[]),...agents.map(entry=>entry.state)];
   const requests=[];
-  for(const state of states)for(const [key,[at,model,input,cacheRead,cacheWrite,output,agent]] of Object.entries(state.req))
-    requests.push({key,at,model,values:[input,cacheRead,cacheWrite,output],agent});
+  for(const state of states)for(const [key,[at,model,input,cacheRead,cacheWrite,output,agent,cacheWrite1h=0,speed=null]] of Object.entries(state.req))
+    requests.push({key,at,model,values:[input,cacheRead,cacheWrite,output],agent,cacheWrite1h,speed});
   const agentRows=new Map(agents.map(entry=>[entry.agent,{key:entry.agent,kind:entry.kind}]));
   // Older transcripts kept subagent turns in the main file, marked by agentId. Their task is unknown.
   for(const request of requests)if(request.agent && !agentRows.has(request.agent))agentRows.set(request.agent,{key:request.agent,kind:'other'});
