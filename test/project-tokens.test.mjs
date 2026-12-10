@@ -527,3 +527,47 @@ test('pulled subagent rows are checked, and a row from an older version still pa
   assert.deepEqual([old.projects[0].sessions[0].subagents,old.projects[0].sessions[0].subagentCount],[[],null]);
 }));
 
+
+const codexTotals=async folder=>{
+  const result=await collectProjectTokens({codexFolder:path.join(folder,'.codex'),now,timeZone,home,limits:{maxLineBytes:1000}});
+  if(result.providers.codex.status!=='ok')return result.providers.codex.status;
+  return Object.fromEntries(result.providers.codex.sessions.map(row=>[row.id,row.models.reduce((sum,model)=>sum+model.totalTokens,0)]));
+};
+const t=(input,cached,output)=>({input_tokens:input,cached_input_tokens:cached,cache_write_input_tokens:0,output_tokens:output,reasoning_output_tokens:0,total_tokens:input+output});
+const codexAt=(timestamp,type,payload)=>({timestamp,type,payload});
+
+test('the Codex request ledger wins over running totals from where it starts and counts a compaction request',async()=>withFolder(async folder=>{
+  const parentId='0199eeee-0000-7000-8000-000000000001',forkId='0199eeee-0000-7000-8000-000000000002';
+  const cwd=`${home}/Developer/demo-app`;
+  const tokens=(timestamp,total,last)=>codexAt(timestamp,'event_msg',{type:'token_count',info:{total_token_usage:total,last_token_usage:last}});
+  const record=(timestamp,id,usage)=>codexAt(timestamp,'token_usage_record',{thread_id:parentId,turn_id:'t',response_id:id,usage});
+  const dir=path.join(folder,'.codex','sessions','2026','10','21');
+  await mkdir(dir,{recursive:true});
+  await writeFile(path.join(dir,`rollout-2026-10-21T09-00-00-${parentId}.jsonl`),lines([
+    codexAt('2026-10-21T13:00:00.000Z','session_meta',{id:parentId,cwd}),codexAt('2026-10-21T13:00:01.000Z','turn_context',{cwd,model:'gpt-5.5'}),
+    // Running totals only, before the ledger starts.
+    tokens('2026-10-21T13:05:00.000Z',t(1000,800,50),t(1000,800,50)),
+    // From here every request has a record, and its snapshot is not counted again.
+    record('2026-10-21T13:10:00.000Z','resp-1',t(500,300,30)),tokens('2026-10-21T13:10:00.000Z',t(1500,1100,80),t(500,300,30)),
+    // A compaction request the running totals never show.
+    record('2026-10-21T13:20:00.000Z','resp-2',t(4000,0,200))]));
+  await writeFile(path.join(dir,`rollout-2026-10-21T10-00-00-${forkId}.jsonl`),lines([
+    codexAt('2026-10-21T14:00:00.000Z','session_meta',{id:forkId,cwd,forked_from_id:parentId}),codexAt('2026-10-21T14:00:01.000Z','turn_context',{cwd,model:'gpt-5.5'}),
+    record('2026-10-21T13:10:00.000Z','resp-1',t(500,300,30)),record('2026-10-21T14:05:00.000Z','resp-3',t(100,0,10))]));
+  assert.deepEqual(await codexTotals(folder),{[sessionHash('codex',parentId)]:1050+530+4200,[sessionHash('codex',forkId)]:110});
+}));
+
+test('a Codex line over the line cap is skipped, not parsed, plain or compressed',async()=>withFolder(async folder=>{
+  const id='0199ffff-0000-7000-8000-000000000001';
+  const cwd=`${home}/Developer/demo-app`;
+  const dir=path.join(folder,'.codex','sessions','2026','10','21');
+  await mkdir(dir,{recursive:true});
+  const long={...codexAt('2026-10-21T13:10:00.000Z','event_msg',{type:'token_count',info:{total_token_usage:t(3000,0,300),last_token_usage:t(2000,0,200)}}),note:'x'.repeat(2000)};
+  await writeFile(path.join(dir,`rollout-2026-10-21T09-00-00-${id}.jsonl`),lines([
+    codexAt('2026-10-21T13:00:00.000Z','session_meta',{id,cwd}),codexAt('2026-10-21T13:00:01.000Z','turn_context',{cwd,model:'gpt-5.5'}),
+    codexAt('2026-10-21T13:05:00.000Z','event_msg',{type:'token_count',info:{total_token_usage:t(1000,0,100),last_token_usage:t(1000,0,100)}}),long]));
+  assert.deepEqual(await codexTotals(folder),{[sessionHash('codex',id)]:1100});
+  if(!zstd)return;
+  await compressAll(folder);
+  assert.deepEqual(await codexTotals(folder),{[sessionHash('codex',id)]:1100});
+}));

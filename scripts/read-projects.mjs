@@ -136,16 +136,16 @@ async function files(root,since,limits,budget={files:0,bytes:0},byThread=null) {
   return found.sort((a,b)=>a.localeCompare(b));
 }
 
-const EDGE=64*1024;
+// A line over maxLineBytes is skipped, not parsed. None of the events read here is that long.
 async function lines(file,limits,keep,each) {
   const take=line=>{
-    if(line.length>limits.maxLineBytes ? !keep(line.slice(0,EDGE)+line.slice(-EDGE)) : !keep(line))return;
+    if(line.length>limits.maxLineBytes || !keep(line))return;
     let event;
     try {event=JSON.parse(line);} catch {return;}
     if(object(event))each(event);
   };
-  // A compressed log is read whole through the shared stream reader. Long lines stay whole, as readline keeps them.
-  if(isCompressed(file)) {await readLines(file,{raw:true,maxLineBytes:Infinity},bytes=>take(bytes.toString('utf8')));return;}
+  // A compressed log is read whole through the shared stream reader, which skips a line over the cap itself.
+  if(isCompressed(file)) {await readLines(file,{raw:true,maxLineBytes:limits.maxLineBytes},bytes=>take(bytes.toString('utf8')));return;}
   let input;
   try {input=fs.createReadStream(file);await new Promise((resolve,reject)=>input.once('open',resolve).once('error',reject));}
   catch(error) {input?.destroy();if(error.code==='ENOENT')return;throw error;}
@@ -218,7 +218,7 @@ async function readClaude(folder,{today,timeZone,since,home,limits}) {
   return result.rows();
 }
 
-const CODEX_KEEP=line=>line.includes('"session_meta"') || line.includes('"turn_context"') || line.includes('"token_count"');
+const CODEX_KEEP=line=>line.includes('"session_meta"') || line.includes('"turn_context"') || line.includes('"token_count"') || line.includes('"token_usage_record"');
 
 // Codex: each token_count event carries the running total and the last turn.
 // A fork of a thread with legacy history starts with its own session_meta and
@@ -228,6 +228,9 @@ const CODEX_KEEP=line=>line.includes('"session_meta"') || line.includes('"turn_c
 // A paginated fork points at its parent and copies nothing, and a resumed
 // thread appends to its own log. A repeated time and running total across
 // logs is counted once. A thread with a parent is a subagent.
+// Codex's request ledger (token_usage_record) has one line per billed request, compaction included, which
+// the running totals never show. From a log's first record on, its running totals are not counted, as in
+// scripts/sources/codex.mjs codexTurns, and a record repeated in another log is counted once.
 async function readCodex(folder,{today,timeZone,since,home,limits}) {
   const result=sessions(),seen=new Set(),name=namer(home);
   const roots=['sessions','archived_sessions'].map(name=>path.join(folder,name));
@@ -253,7 +256,7 @@ async function readCodex(folder,{today,timeZone,since,home,limits}) {
   };
   for(const file of found) {
     let id=transcriptBase(path.basename(file)),project=null,repository=null,branch=null,model='unknown',subagent=null,agent=null,prior=null;
-    let started=false,copiedFrom=null;
+    let started=false,copiedFrom=null,ledgerStart=Infinity;
     const pending=[];
     await lines(file,limits,CODEX_KEEP,event=>{
       const payload=object(event.payload)?event.payload:{};
@@ -278,6 +281,21 @@ async function readCodex(folder,{today,timeZone,since,home,limits}) {
         if(typeof payload.cwd==='string')project=name(payload.cwd,{repository,branch});
         return;
       }
+      if(event.type==='token_usage_record') {
+        if(typeof payload.response_id!=='string' || !payload.response_id || !object(payload.usage))return;
+        const at=Date.parse(event.timestamp);
+        if(!Number.isFinite(at))throw new Unavailable();
+        ledgerStart=Math.min(ledgerStart,at);
+        if(dayKey(at,timeZone)!==today)return;
+        const identity=`r:${payload.response_id}`;
+        if(seen.has(identity))return;
+        seen.add(identity);
+        const values=codexTurn(payload.usage);
+        if(values==='invalid')throw new Unavailable();
+        if(values==='empty')return;
+        pending.push({running:identity,ledger:true,record:{provider:'codex',id:sessionHash('codex',id),project,at,model,values,subagent,agent}});
+        return;
+      }
       if(event.type!=='event_msg' || payload.type!=='token_count' || !object(payload.info))return;
       const total=payload.info.total_token_usage,last=payload.info.last_token_usage;
       if(!object(total))return;
@@ -298,7 +316,7 @@ async function readCodex(folder,{today,timeZone,since,home,limits}) {
     });
     // Copies whose parent log cannot be found cannot be told apart, so the day is Unknown.
     const copies=copiedFrom===null || !pending.length?new Set():await totalsOf(copiedFrom);
-    for(const {running,record} of pending)if(!copies.has(running))result.add(record);
+    for(const {running,ledger,record} of pending)if(!copies.has(running) && (ledger || record.at<ledgerStart))result.add(record);
   }
   return result.rows();
 }
