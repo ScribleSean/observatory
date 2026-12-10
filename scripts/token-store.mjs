@@ -113,8 +113,8 @@ const localDate=new Intl.DateTimeFormat('en-CA',{timeZone:TIME_ZONE,year:'numeri
 //   the oldest logs first, and
 // - every session file that fed it is still there (sources: byDate, the hashed files that fed each date, and
 //   present, those on disk now), since a file, a folder or a whole root can go out of order.
-// A day's file ids are kept comma separated. A day fed by more than SOURCES_CAP files keeps none, so it never
-// shrinks, which keeps the row small.
+// A day's file ids are kept comma separated. A day fed by more than SOURCES_CAP files, or by none that were listed,
+// keeps no list, so it never shrinks. The cap keeps the row small.
 // The row a heal replaces is kept in token_days_replaced. An older reader never replaces a newer one's day.
 // Returns every saved day for the engine, oldest first.
 // The most session files a saved day lists, 12 hex characters each (scripts/token-roots.mjs), about 52 kB.
@@ -128,8 +128,9 @@ export function keepTokenDays(db,engine,days,{version=READER_VERSIONS[engine],ol
   const keep=db.prepare('INSERT OR REPLACE INTO token_days_replaced (engine,date,total,day,version,sources,replaced_at) VALUES (?,?,?,?,?,?,?)');
   const edge=Number.isFinite(oldestLogAt)?localDate.format(new Date(oldestLogAt)):null;
   const fileIds=text=>{
+    // An empty list shows nothing about which files fed the day, so it counts as no list.
     const list=text===''?[]:text.split(',');
-    return list.length<=SOURCES_CAP && list.every(id=>FILE_ID.test(id))?list:null;
+    return list.length>0 && list.length<=SOURCES_CAP && list.every(id=>FILE_ID.test(id))?list:null;
   };
   const fed=date=>sources?.byDate?.get(date) ?? new Set();
   const present=sources?.present ?? null;
@@ -147,7 +148,7 @@ export function keepTokenDays(db,engine,days,{version=READER_VERSIONS[engine],ol
       }
       // The files that fed the day so far stay with it. Unknown files, now or before, or too many, leave it unknown.
       const known=present===null || (prior && before===null)?null:[...new Set([...(before ?? []),...fed(day.date)])];
-      const after=known===null || known.length>SOURCES_CAP || !known.every(id=>FILE_ID.test(id))?null:known.sort((a,b)=>a.localeCompare(b)).join(',');
+      const after=known===null || known.length===0 || known.length>SOURCES_CAP || !known.every(id=>FILE_ID.test(id))?null:known.sort((a,b)=>a.localeCompare(b)).join(',');
       write.run(engine,day.date,day.totalTokens,JSON.stringify(unpriced(day)),version,after);
     }
     db.exec('COMMIT');

@@ -256,6 +256,22 @@ test('a day fed by more session files than a row can list never shrinks',()=>wit
   } finally {store.close();}
 }));
 
+test('a day whose saved file list is empty never shrinks',()=>withFolder(async folder=>{
+  const day=(date,totalTokens)=>({date,inputTokens:totalTokens,cacheReadTokens:0,cacheCreationTokens:0,outputTokens:0,totalTokens,requestCount:1});
+  const oldestLogAt=Date.parse('2026-09-01T16:00:00Z');
+  const present={byDate:new Map(),present:new Set(['00000000000a'])};
+  const store=await openTokenStore(folder);
+  try {
+    // A day read with no session files listed for it keeps no list, never an empty one.
+    keepTokenDays(store,'codex',[day('2026-10-02',800)],{version:0,sources:present});
+    assert.equal(store.prepare("SELECT sources FROM token_days WHERE date='2026-10-02'").get().sources,null);
+    // An empty list already saved is treated the same: nothing shows the files are all still there.
+    store.prepare("INSERT OR REPLACE INTO token_days (engine,date,total,day,version,sources) VALUES ('codex','2026-10-03',800,?,0,'')")
+      .run(JSON.stringify(day('2026-10-03',800)));
+    assert.deepEqual(keepTokenDays(store,'codex',[day('2026-10-02',300),day('2026-10-03',300)],{version:1,oldestLogAt,sources:present}).map(row=>row.totalTokens),[800,800]);
+  } finally {store.close();}
+}));
+
 test('opening an old store adds its new columns once, even when several processes open it at the same moment',()=>withFolder(async folder=>{
   const {DatabaseSync}=await import('node:sqlite');
   const {execFile}=await import('node:child_process');
