@@ -51,12 +51,32 @@ test('an absent Claude model stays unpriced rather than zero', () => {
   assert.equal(result.excluded, 1);
 });
 
-test('mixed models cover only the priced model', () => {
+test('a total with an unpriced model is Unknown, with the priced part as a lower bound and the unpriced tokens counted', () => {
   const price = prices.models[claudeModel.model];
   const result = estimate([claudeModel, unpricedModel]);
-  assert.equal(result.usd, price.input + price.cachedInput + price.cacheWrite + price.output);
+  assert.equal(result.usd, null, 'leaving the unpriced model out would understate the total');
+  assert.equal(result.parts, null);
+  assert.equal(result.usdAtLeast, price.input + price.cachedInput + price.cacheWrite + price.output);
+  assert.equal(result.unpricedTokens, unpricedModel.totalTokens);
   assert.equal(result.coveredTokens, claudeModel.totalTokens);
   assert.equal(result.excluded, 1);
+});
+
+test('a fully priced total is exact and has no lower bound or unpriced tokens', () => {
+  const result = estimate([claudeModel]);
+  assert.notEqual(result.usd, null);
+  assert.equal(result.usdAtLeast, null);
+  assert.equal(result.unpricedTokens, 0);
+});
+
+test('nothing priced leaves no lower bound, and an unpriced model with no readable total leaves its token count Unknown', () => {
+  const result = estimate([unpricedModel]);
+  assert.equal(result.usdAtLeast, null);
+  assert.equal(result.unpricedTokens, unpricedModel.totalTokens);
+  const unreadable = estimate([claudeModel, { ...unpricedModel, totalTokens: null }]);
+  assert.equal(unreadable.usd, null);
+  assert.notEqual(unreadable.usdAtLeast, null);
+  assert.equal(unreadable.unpricedTokens, null);
 });
 
 test('prototype property names are excluded', () => {
@@ -76,11 +96,13 @@ test('Codex daybreak models have a public API price', () => {
   assert.equal(estimate([{ ...row, model: 'gpt-daybreak-red-latest' }]).usd, 12.5 + 1.25 + 75);
 });
 
-test('Claude Opus 4.8 has a public API price, and a model with no public price stays out of the estimate', () => {
+test('Claude Opus 4.8 has a public API price, and a model with no public price makes the total Unknown', () => {
   const row = { model: 'claude-opus-4-8', inferred: false, inputTokens: 1e6, cacheReadTokens: 1e6, cacheCreationTokens: 1e6, outputTokens: 1e6, totalTokens: 4e6 };
   assert.equal(estimate([row]).usd, 5 + 0.5 + 6.25 + 25);
   const partial = estimate([row, { ...row, model: 'codex-auto-review' }]);
-  assert.equal(partial.usd, 5 + 0.5 + 6.25 + 25);
+  assert.equal(partial.usd, null);
+  assert.equal(partial.usdAtLeast, 5 + 0.5 + 6.25 + 25);
+  assert.equal(partial.unpricedTokens, 4e6);
   assert.equal(partial.coveredTokens, 4e6);
   assert.equal(partial.excluded, 1);
 });

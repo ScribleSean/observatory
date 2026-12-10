@@ -202,6 +202,9 @@ button.kpi:hover{background:var(--hover)}
 .plot path.bar{fill:var(--bar)}
 /* the column under the pointer or focus */
 .plot g.on path.bar{fill:color-mix(in srgb,var(--bar) 88%,#fff)}
+/* a lower bound: the same colour, lighter, with the dashed edge of a value that is not exact */
+.plot g.least path.bar{fill:color-mix(in srgb,var(--bar) 38%,transparent);stroke:var(--bar);stroke-dasharray:3 3;vector-effect:non-scaling-stroke}
+.plot g.least.on path.bar{fill:color-mix(in srgb,var(--bar) 55%,transparent)}
 .plot rect.unk.outline{fill:none;stroke:var(--faint);stroke-dasharray:3 3;vector-effect:non-scaling-stroke}
 .plot .hits{position:absolute;inset:0;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 /* Each column fills its grid cell by its own width and height, so no engine has to stretch it (Safari does not). */
@@ -220,6 +223,7 @@ button.kpi:hover{background:var(--hover)}
 .lg{display:flex;gap:4px 14px;flex-wrap:wrap;font-size:var(--fs-small);color:var(--faint)}
 .lg i{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:5px;vertical-align:1px}
 .lg i.unkkey{background:none;border:1px dashed var(--faint)}
+.lg i.leastkey{background:color-mix(in srgb,var(--accent) 38%,transparent);border:1px dashed var(--accent)}
 .read{display:flex;justify-content:space-between;align-items:baseline;gap:var(--sp-1) var(--sp-3);flex-wrap:wrap;font-size:var(--fs-small);color:var(--faint);margin-top:var(--sp-2);min-height:1lh;text-wrap:pretty}
 /* A line with a touch form shows it on a device that cannot hover (parts.tsx Either). */
 .read .touch{display:none}

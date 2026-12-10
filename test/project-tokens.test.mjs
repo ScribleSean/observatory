@@ -571,3 +571,19 @@ test('a Codex line over the line cap is skipped, not parsed, plain or compressed
   await compressAll(folder);
   assert.deepEqual(await codexTotals(folder),{[sessionHash('codex',id)]:1100});
 }));
+
+test('a Codex running total from the turn of the first ledger record is that request, even when logged a moment before it',async()=>withFolder(async folder=>{
+  const id='0199eeee-0000-7000-8000-000000000003';
+  const cwd=`${home}/Developer/demo-app`;
+  const tokens=(timestamp,total,last)=>codexAt(timestamp,'event_msg',{type:'token_count',info:{total_token_usage:total,last_token_usage:last}});
+  const turn=(timestamp,turnId)=>codexAt(timestamp,'turn_context',{cwd,model:'gpt-5.5',turn_id:turnId});
+  const dir=path.join(folder,'.codex','sessions','2026','10','21');
+  await mkdir(dir,{recursive:true});
+  await writeFile(path.join(dir,`rollout-2026-10-21T09-00-00-${id}.jsonl`),lines([
+    codexAt('2026-10-21T13:00:00.000Z','session_meta',{id,cwd}),
+    turn('2026-10-21T13:00:01.000Z','turn-a'),tokens('2026-10-21T13:05:00.000Z',t(1000,800,50),t(1000,800,50)),
+    // The first record's own turn wrote its running total a second before the record.
+    turn('2026-10-21T13:09:00.000Z','turn-b'),tokens('2026-10-21T13:09:59.000Z',t(1500,1100,80),t(500,300,30)),
+    codexAt('2026-10-21T13:10:00.000Z','token_usage_record',{thread_id:id,turn_id:'turn-b',response_id:'resp-1',usage:t(500,300,30)})]));
+  assert.deepEqual(await codexTotals(folder),{[sessionHash('codex',id)]:1050+530});
+}));

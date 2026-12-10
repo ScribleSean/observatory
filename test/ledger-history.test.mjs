@@ -53,6 +53,9 @@ test('a day with nothing in it is a known zero, and a day only the session could
   const unpriced=build([session({requests:[{key:'x',at:NOON,model:'claude-future-9',values:[1,1,1,1],agent:null}]}),session()]).days[0];
   assert.equal(unpriced.apiUsd,null,'an unpriced model is Unknown, never 0');
   assert.equal(unpriced.models.find(model=>model.model==='claude-future-9').apiUsd,null);
+  // The day keeps what a lower bound needs: each priced model's own spend and the unpriced model's tokens.
+  assert.ok(unpriced.models.filter(model=>model.model!=='claude-future-9').every(model=>model.apiUsd>0));
+  assert.equal(unpriced.models.find(model=>model.model==='claude-future-9').totalTokens,4);
 });
 
 test('spend splits by model, kind, origin and repository, and a request a fork copied counts once',()=>{
@@ -205,4 +208,25 @@ test('each model carries all of its tokens, not only output, so a model breakdow
   const cleaned=cleanLedgerHistory(wrap([snapshotDay(day,{listSessions:true,titles:true,frozen:false})]),{titles:true});
   assert.equal(cleaned.days[0].models.find(row=>row.model==='claude-opus-5-5').totalTokens,13500,'the snapshot keeps it');
   assert.equal(cleaned.days[0].sessions[0].models.find(row=>row.model==='claude-haiku-5-5').totalTokens,100);
+});
+
+test('a day Unknown only because a model has no price keeps the priced part and the unpriced tokens',()=>{
+  const unpricedSession=session({requests:[{key:'u1',at:NOON,model:'claude-future-9',values:[1,2,3,4],agent:null},opus('u2',NOON+MIN)]});
+  const [day]=build([unpricedSession,session()]).days;
+  assert.equal(day.apiUsd,null);
+  const priced=day.models.find(model=>model.model==='claude-opus-5-5').apiUsd;
+  assert.ok(priced>0);
+  assert.equal(day.apiUsdAtLeast,priced,'both sessions\' priced requests');
+  assert.equal(day.unpricedTokens,10);
+  const clean=cleanLedgerHistory(wrap([{...day,frozen:false}]),{titles:true}).days[0];
+  assert.equal(clean.apiUsdAtLeast,priced);
+  assert.equal(clean.unpricedTokens,10);
+  // A session whose tokens could not be read is Unknown for that reason, so the day has no lower bound.
+  const [mixed]=build([unpricedSession,session({unknownTokens:true})]).days;
+  assert.equal(mixed.apiUsd,null);
+  assert.equal(mixed.apiUsdAtLeast,undefined);
+  assert.equal(mixed.unpricedTokens,undefined);
+  const [plain]=build([session()]).days;
+  assert.equal(Object.hasOwn(plain,'apiUsdAtLeast'),false,'a known day has no lower bound');
+  assert.equal(Object.hasOwn(cleanLedgerHistory(wrap([{...plain,frozen:false,apiUsdAtLeast:1,unpricedTokens:2}]),{titles:true}).days[0],'apiUsdAtLeast'),false);
 });

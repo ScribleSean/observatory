@@ -323,3 +323,59 @@ test('each computer\'s state is decided once, and a computer that is Off stays O
   const late=combine([{host:'Mac',snapshot:ownSnapshot('Mac',now)},{host:'Windows',snapshot:ownSnapshot('Windows',now-5*3600000),error:'unreachable'}],{now});
   assert.equal(late.devices[1].state,'late','unreachable but on still shows the time of its last reading');
 });
+
+test('an estimate keeps its lower bound and unpriced tokens, checked like its other numbers',()=>{
+  const mac=ownSnapshot('Mac',now);
+  const estimate={usd:null,usdAtLeast:4.5,unpricedTokens:1200,coveredTokens:3000,excluded:1,checked:'2026-12-10'};
+  mac.tokens[0].days[0].apiEstimate=estimate;
+  assert.deepEqual(ownRows(mac,'Mac').tokens[0].days[0].apiEstimate,estimate);
+  mac.tokens[0].days[0].apiEstimate={...estimate,unpricedTokens:null};
+  assert.equal(ownRows(mac,'Mac').tokens[0].days[0].apiEstimate.unpricedTokens,null,'an unknown count stays Unknown');
+  mac.tokens[0].days[0].apiEstimate={...estimate,usdAtLeast:-1};
+  assert.throws(()=>ownRows(mac,'Mac'),/invalid snapshot/);
+});
+
+// Today on two computers, each with a Codex day and a Claude day priced as given.
+function unpricedToday(codex,claude,{pcCodex=codex,pcClaude=claude}={}) {
+  const at=Date.parse('2026-10-21T18:00:00Z'),date='2026-10-21';
+  const snapshot=(host,codexEstimate,claudeEstimate)=>({schema:2,collectedAt:new Date(at).toISOString(),timezone:'UTC',device:{host,name:host},
+    activity:[{host,status:'ok',days:[{date,seconds:60,trackedSeconds:60,categories:{Editors:60}}]}],
+    tokens:[{host,status:'ok',days:[{date,totalTokens:1000,cacheReadTokens:400,apiEstimate:codexEstimate}]}],
+    providerTokenSources:[{host,provider:'claude-code',status:'ok',days:[{date,totalTokens:2000,cacheReadTokens:800,apiEstimate:claudeEstimate}]}]});
+  return combine([{host:'Mac',snapshot:snapshot('Mac',codex,claude)},{host:'Windows',snapshot:snapshot('Windows',pcCodex,pcClaude)}],{now:at}).glance;
+}
+const spendOf=line=>line.split(' · ').find(part=>part.includes('API-equivalent'));
+
+test('today\'s spend with an unpriced model is Unknown and names the priced part and the unpriced tokens',()=>{
+  const glance=unpricedToday({usd:null,usdAtLeast:4.5,unpricedTokens:500},{usd:25.5});
+  const mac=glance.today.find(row=>row.host==='Mac');
+  assert.equal(mac.usd,null);
+  assert.equal(mac.usdAtLeast,30);
+  assert.equal(mac.unpricedTokens,500);
+  assert.equal(spendOf(glance.lines.find(line=>line.startsWith('  Mac:'))),'Unknown API-equivalent, at least $30, 500 tokens on unpriced models');
+  // The sum across computers stays Unknown and not deduplicated, with its own lower bound.
+  assert.equal(glance.both.usd,null);
+  assert.equal(glance.both.usdAtLeast,60);
+  assert.equal(glance.both.unpricedTokens,1000);
+  assert.equal(glance.lines.find(line=>line.startsWith('  All:')),
+    '  All: 2m screen · 3.6K tokens · Unknown API-equivalent, at least $60, 1K tokens on unpriced models (sum, not deduplicated)');
+});
+
+test('an unpriced token count that is not known reads Unknown, and nothing priced leaves no dollar figure',()=>{
+  const unknownCount=unpricedToday({usd:null,usdAtLeast:4.5,unpricedTokens:null},{usd:25.5});
+  assert.equal(unknownCount.today[0].unpricedTokens,null);
+  assert.equal(spendOf(unknownCount.lines.find(line=>line.startsWith('  Mac:'))),'Unknown API-equivalent, at least $30, Unknown tokens on unpriced models');
+  const nothingPriced=unpricedToday({usd:null,unpricedTokens:500,coveredTokens:0,excluded:1},{usd:null,unpricedTokens:700,coveredTokens:0,excluded:1});
+  assert.equal(nothingPriced.today[0].usdAtLeast,0);
+  assert.equal(spendOf(nothingPriced.lines.find(line=>line.startsWith('  Mac:'))),'Unknown API-equivalent, 1.2K tokens on unpriced models');
+});
+
+test('a spend Unknown for another reason has no lower bound, on its computer or in the sum',()=>{
+  const glance=unpricedToday({usd:null,usdAtLeast:4.5,unpricedTokens:500},{usd:25.5},{pcCodex:{usd:null},pcClaude:{usd:25.5}});
+  const pc=glance.today.find(row=>row.host==='Windows');
+  assert.equal(pc.usd,null);
+  assert.equal(pc.usdAtLeast,null);
+  assert.equal(spendOf(glance.lines.find(line=>line.startsWith('  PC:'))),'Unknown API-equivalent');
+  assert.equal(glance.both.usdAtLeast,null);
+  assert.match(glance.lines.find(line=>line.startsWith('  All:')),/ · Unknown API-equivalent \(sum, not deduplicated\)$/);
+});

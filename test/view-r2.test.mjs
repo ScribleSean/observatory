@@ -456,7 +456,7 @@ test('sessions count distinct sessions, and an Unknown count gives a true lower 
     Windows: { days: [handDay('2026-11-16', []), unreadDay('2026-11-17'), handDay('2026-11-18', [])] } });
   const partly = v.metric(span, 'sessions', week, { now: NOW });
   assert.equal(partly.value, null);
-  assert.deepEqual(partly.atLeast, { value: 1, text: 'at least 1, 1 day not read on Tower' });
+  assert.deepEqual(partly.atLeast, { value: 1, text: 'at least 1, 1 day not read on Tower', unpriced: false });
   assert.equal(v.metric(span, 'sessions', { ...week, devices: ['Mac'] }, { now: NOW }).value, 1, 'all read: one session');
   // Days older than sessionsFrom keep compact rows, which still tell one session from three.
   const macOnly = { ...week, devices: ['Mac'] };

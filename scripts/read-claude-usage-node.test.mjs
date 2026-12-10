@@ -269,7 +269,7 @@ test('deduplicates copied logs, keeps separate identities, and retains old dates
     assert.equal(data.days[0].totalTokens, 21);
     assert.equal(data.days[0].date, '2023-12-31');
   }));
-test('fails closed for absent assistant usage, malformed identity, invalid counters, and incomparable snapshots', async () =>
+test('fails closed for absent assistant usage, malformed identity and invalid counters', async () =>
   fixture(async (root) => {
     const fresh = () => rm(path.join(root, 'projects'), { recursive: true });
     await log(root, 'empty.jsonl', '{}\n');
@@ -280,13 +280,7 @@ test('fails closed for absent assistant usage, malformed identity, invalid count
     await log(root, 'bad.jsonl', event('m', 'r', usage(-1, 0, 0, 1)));
     assert.equal((await read(root)).status, 'unavailable');
     await fresh();
-    await log(root, 'bad.jsonl', event('m', 'r', usage(2, 0, 0, 1)) + event('m', 'r', usage(1, 1, 0, 1)));
-    assert.equal((await read(root)).status, 'unavailable');
-    await fresh();
     await log(root, 'bad.jsonl', event('m', 'r', usage(2 ** 53, 0, 0, 1)));
-    assert.equal((await read(root)).status, 'unavailable');
-    await fresh();
-    await log(root, 'bad.jsonl', event('m', 'r', usage(1, 0, 0, 1)) + event('m', 'r', usage(2, 0, 0, 2), { model: 'claude-opus-4-1-20250805' }));
     assert.equal((await read(root)).status, 'unavailable');
   }));
 test('reports missing projects as not-found', async () =>
@@ -546,10 +540,10 @@ test('a compressed .jsonl.zst transcript reads the same as the plain one, cold a
     await mkdir(cache);
     assert.deepEqual(await read(root, { limits, cacheDirectory: cache }), plain);
     assert.deepEqual(await read(root, { limits, cacheDirectory: cache }), plain, 'a warm cache agrees');
-    // An assistant line too long to read still withholds the report.
+    // An assistant line too long to read costs only that line.
     await log(root, 'long.jsonl', event('m9', 'r9', usage(1, 1, 1, 1)).replace('PRIVATE', 'x'.repeat(2000)));
     await compress(path.join(root, 'projects', 'a', 'long.jsonl'));
-    assert.equal((await read(root, { limits })).status, 'unavailable');
+    assert.deepEqual(await read(root, { limits }), plain);
   }));
 
 test('without zstd in Node a compressed transcript makes Claude Code Unknown, not smaller', { skip: !zstd && 'this Node has no zstd' }, async () =>
@@ -563,4 +557,66 @@ test('without zstd in Node a compressed transcript makes Claude Code Unknown, no
     } finally {
       Object.defineProperty(zlib, 'createZstdDecompress', saved);
     }
+  }));
+
+test('a log being written costs only its unfinished last line, and a log that grows while read is read to where it was', async () =>
+  fixture(async (root) => {
+    const file = await log(root, 'live.jsonl', event('m1', 'r1', usage(1, 0, 0, 2)) + event('m2', 'r2', usage(3, 0, 0, 4)).slice(0, 40));
+    let data = await read(root);
+    assert.equal(data.status, 'ok');
+    assert.equal(data.days[0].totalTokens, 3);
+    await writeFile(file, event('m1', 'r1', usage(1, 0, 0, 2)));
+    const open = fs.promises.open;
+    const opened = mock.method(fs.promises, 'open', async (...args) => {
+      const handle = await open(...args);
+      fs.appendFileSync(file, event('m2', 'r2', usage(3, 0, 0, 4)) + '{"type":"assis');
+      return handle;
+    });
+    try {
+      data = await read(root);
+    } finally {
+      opened.mock.restore();
+    }
+    assert.equal(data.status, 'ok');
+    assert.equal(data.days[0].totalTokens, 3);
+    data = await read(root);
+    assert.equal(data.days[0].totalTokens, 10, 'the next run reads what was added');
+  }));
+
+test('streamed chunks of one request keep the one with the larger total, whatever order its counts move in', async () =>
+  fixture(async (root) => {
+    await log(root, 'one.jsonl', event('m1', 'r1', usage(5, 0, 0, 1)) + event('m1', 'r1', usage(1, 2, 0, 9)) + event('m2', 'r2', usage(2, 0, 0, 1)) + event('m2', 'r2', usage(1, 1, 0, 1)));
+    const data = await read(root);
+    assert.equal(data.status, 'ok');
+    assert.equal(data.days[0].requestCount, 2);
+    assert.deepEqual([data.days[0].inputTokens, data.days[0].cacheReadTokens, data.days[0].outputTokens], [1 + 2, 2, 9 + 1]);
+  }));
+
+test('chunks of one request that name different models keep the larger one, with its model', async () =>
+  fixture(async (root) => {
+    await log(root, 'one.jsonl', event('m1', 'r1', usage(5, 0, 0, 1)) + event('m1', 'r1', usage(5, 0, 0, 7), { model: 'claude-opus-4-1-20250805' })
+      + event('m2', 'r2', usage(2, 0, 0, 1)));
+    const data = await read(root);
+    assert.equal(data.status, 'ok');
+    assert.equal(data.days[0].requestCount, 2);
+    assert.equal(data.days[0].totalTokens, 12 + 3);
+    assert.deepEqual(data.days[0].models.map((row) => [row.model, row.totalTokens]).sort(), [['claude-opus-4-1-20250805', 12], ['claude-sonnet-4-20250514', 3]]);
+  }));
+
+test('an assistant line over the line cap costs only that line', async () =>
+  fixture(async (root) => {
+    const limits = { MAX_LINE_BYTES: 1000 };
+    const long = JSON.stringify({ type: 'assistant', timestamp: '2026-09-25T04:30:00Z', requestId: 'r2',
+      message: { role: 'assistant', id: 'm2', model: 'claude-sonnet-4-20250514', content: 'x'.repeat(2000), usage: usage(50, 0, 0, 50) } }) + '\n';
+    await log(root, 'one.jsonl', event('m1', 'r1', usage(1, 0, 0, 2)) + long + event('m3', 'r3', usage(3, 0, 0, 4)));
+    let data = await read(root, { limits });
+    assert.equal(data.status, 'ok');
+    assert.equal(data.days[0].totalTokens, 10);
+    if (!zstd) return;
+    const file = path.join(root, 'projects', 'a', 'one.jsonl');
+    await writeFile(`${file}.zst`, zlib.zstdCompressSync(await readFile(file)));
+    await rm(file);
+    data = await read(root, { limits });
+    assert.equal(data.status, 'ok');
+    assert.equal(data.days[0].totalTokens, 10);
   }));

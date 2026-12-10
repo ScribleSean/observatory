@@ -534,7 +534,8 @@ function toolCallId(event) {
 // time of the fork. copiedTotals(id) gives the running totals and tool call ids
 // in the log of the thread whose session_meta came later, and those turns and
 // calls are left out.
-export function summarize(events,cutoff,{retained=null,seen=null,hourTotals=null,readBudget=null,copiedTotals=null}={}) {
+// dates: a set that gets each date this log adds retained tokens to.
+export function summarize(events,cutoff,{retained=null,seen=null,hourTotals=null,readBudget=null,copiedTotals=null,dates=null}={}) {
   cutoff=cutoffMicros(cutoff);
   let model='unknown',effort='unknown',speed='unknown';
   let contextModel=null;
@@ -612,7 +613,8 @@ export function summarize(events,cutoff,{retained=null,seen=null,hourTotals=null
       }
     }
     // Codex's request ledger: one record per billed request, compaction included, which the running
-    // totals never show. From a rollout's first record on, its running totals are not counted.
+    // totals never show. From a rollout's first record on, its running totals are not counted, nor one from
+    // the first record's own turn.
     if(get(event,'type')==='token_usage_record') {
       const responseId=get(p,'response_id'),raw=get(p,'usage');
       if(typeof responseId!=='string'||!responseId||!isDict(raw))continue;
@@ -620,7 +622,9 @@ export function summarize(events,cutoff,{retained=null,seen=null,hourTotals=null
       if(delta.some(isNone))continue;
       const values=tokenValues(delta);
       if(values===null)continue;
-      adds.push({utc,ledger:true,identity:`r:${responseId}`,date,hour:local.hour,model,effort,speed,values,atOrAfterCutoff});
+      // The record's turn, hashed as a turn_context's is, so a cached record matches a cached turn_context.
+      const recordTurn=get(p,'usage_turn_key')??(typeof get(p,'turn_id')==='string'?sha256Hex(p.turn_id):null);
+      adds.push({utc,ledger:true,turn:typeof recordTurn==='string'?recordTurn:null,identity:`r:${responseId}`,date,hour:local.hour,model,effort,speed,values,atOrAfterCutoff});
       continue;
     }
     if(get(event,'type')!=='event_msg'||get(p,'type')!=='token_count')continue;
@@ -649,14 +653,16 @@ export function summarize(events,cutoff,{retained=null,seen=null,hourTotals=null
       if(turnKeyIdentity===null)throw new PyTypeError('unhashable type');
       identity=JSON.stringify([turnKeyIdentity,isoformat(stamp),model,effort,speed,current,delta]);
     }
-    adds.push({utc,ledger:false,identity,date,hour:local.hour,model,effort,speed,values,atOrAfterCutoff});
+    adds.push({utc,ledger:false,turn:typeof turnKey==='string'?turnKey:null,identity,date,hour:local.hour,model,effort,speed,values,atOrAfterCutoff});
   }
   // Running totals from before the first record, then the records, as scripts/sources/codex.mjs codexTurns.
   // A fork that repeats a parent's record counts it once.
-  const start=adds.reduce((first,add)=>add.ledger&&add.utc!==null&&add.utc<first?add.utc:first,Infinity);
+  // A running total from the turn of the first record is that record's request, even when it was logged first.
+  const first=adds.reduce((earliest,add)=>add.ledger&&add.utc!==null&&(earliest===null||add.utc<earliest.utc)?add:earliest,null);
+  const start=first?.utc??Infinity,firstTurn=first?.turn??null;
   const ledgerSeen=seen??new Set();
   for(const add of adds) {
-    if(!add.ledger&&start!==Infinity&&!(add.utc<start))continue;
+    if(!add.ledger&&start!==Infinity&&(!(add.utc<start)||(firstTurn!==null&&add.turn===firstTurn)))continue;
     const once=add.ledger?ledgerSeen:seen;
     if(once!==null&&add.identity!==null) {
       if(once.has(add.identity))continue;
@@ -669,6 +675,7 @@ export function summarize(events,cutoff,{retained=null,seen=null,hourTotals=null
     }
     const key=JSON.stringify([date,model,effort,speed]);
     const destinations=[...(retained!==null?[retained]:[]),...(add.atOrAfterCutoff()?[profiles]:[])];
+    if(retained!==null)dates?.add(date);
     for(const destination of destinations) {
       if(!destination.has(key))destination.set(key,{date,model,effort,speed,inputTokens:0,cacheReadTokens:0,cacheCreationTokens:0,outputTokens:0,reasoningOutputTokens:0,totalTokens:0});
       const row=destination.get(key);
@@ -814,7 +821,7 @@ function* fileEvents(file,readBudget,limits) {
 
 // A compressed rollout is decompressed only here, one at a time, and its lines are let go once summarized.
 async function summarizeSessions(sessions,cutoff,cache,lineages,readBudget,limits,unpacked) {
-  const profiles=new Map(),tools=new Map(),retained=new Map(),seen=new Map(),hourTotals=new Map();
+  const profiles=new Map(),tools=new Map(),retained=new Map(),seen=new Map(),hourTotals=new Map(),datesOf=new Map();
   const events=identity=>{
     const {file,info}=sessions.get(identity);
     return cache?cache.events(file,info):fileEvents(file,readBudget,limits);
@@ -858,7 +865,9 @@ async function summarizeSessions(sessions,cutoff,cache,lineages,readBudget,limit
       if(saved&&!totals.has(parent)&&compressed(saved.file))
         totals.set(parent,totalsOf(await load(parent)));
     }
-    const [rows,calls]=summarize(await load(identity),cutoff,{retained,seen:seen.get(root),hourTotals,readBudget,copiedTotals});
+    const dates=new Set();
+    datesOf.set(identity,dates);
+    const [rows,calls]=summarize(await load(identity),cutoff,{retained,seen:seen.get(root),hourTotals,readBudget,copiedTotals,dates});
     for(const row of rows) {
       const key=JSON.stringify([row.date,row.model,row.effort,row.speed]);
       if(!profiles.has(key))profiles.set(key,row);
@@ -872,7 +881,7 @@ async function summarizeSessions(sessions,cutoff,cache,lineages,readBudget,limit
       else tools.set(id,{key,count:row.count});
     }
   }
-  return {profiles,tools,retained,hourTotals};
+  return {profiles,tools,retained,hourTotals,datesOf};
 }
 
 const windows=process.platform==='win32';
@@ -935,6 +944,8 @@ async function collect(folder,options,{retryCache=true,cacheBudget=null,readBudg
   const cutoff=BigInt((now??new Date()).getTime())*1000n-8n*86400n*1000000n;
   const candidates=candidateFiles(root,limits,readBudget);
   const sessions=new Map(),lineages=new Map(),selectedMetadata=new Map();
+  // When the oldest log still on disk was last written, for onOldestLog (scripts/token-store.mjs keepTokenDays).
+  let oldestLogAt=Infinity;
   const lineage=identity=>{
     if(!lineages.has(identity))lineages.set(identity,identity);
     while(lineages.get(identity)!==identity) {
@@ -958,6 +969,7 @@ async function collect(folder,options,{retryCache=true,cacheBudget=null,readBudg
       long=first.length>=limits.firstLineBytes&&first.at(-1)!==10;
     }
     readBudget.charge(first.length);
+    oldestLogAt=Math.min(oldestLogAt,Number(info.mtimeNs/1000000n));
     let meta;
     if(long) {
       meta={};
@@ -999,20 +1011,32 @@ async function collect(folder,options,{retryCache=true,cacheBudget=null,readBudg
     if(retryCache&&cache.remaining>0)return await collect(folder,options,{retryCache:false,cacheBudget:cache.remaining,readBudget});
     throw new ValueError('Private Codex cache warming; complete report unavailable');
   }
-  const {profiles,tools,retained,hourTotals}=summary;
+  const {profiles,tools,retained,hourTotals,datesOf}=summary;
   const result={status:'ok',profiles:[...profiles.values()],tokenProfiles:[...retained.values()],
     hourTotals:[...hourTotals.keys()].sort(compareText).map(date=>({date,hours:hourTotals.get(date)})),
     tools:[...tools.values()].sort((a,b)=>compareTuples(a.key,b.key))
       .map(({key:[date,category,tool,namespace],count})=>({date,category,tool,namespace,count})),
     scope:'Recent saved Codex logs only'};
+  if(Number.isFinite(oldestLogAt))options.onOldestLog?.(oldestLogAt);
+  // The log folders, relative to the Codex folder, that fed each day and every folder that holds logs now,
+  // so a saved day shrinks only while all of its folders remain (scripts/token-store.mjs keepTokenDays).
+  if(options.onSources) {
+    const folderOf=file=>path.relative(root,path.dirname(file));
+    const byDate=new Map();
+    for(const [identity,dates] of datesOf)for(const date of dates) {
+      if(!byDate.has(date))byDate.set(date,new Set());
+      byDate.get(date).add(folderOf(sessions.get(identity).file));
+    }
+    options.onSources({byDate,present:new Set(candidates.map(folderOf))});
+  }
   readBudget.check();
   return result;
 }
 
 export async function collectSettings(codexFolder,{cacheDirectory=null,now=new Date(),cacheScanBudget=null,
-  limits={},clock,cacheClass=SettingsCache,readBudget=null}={}) {
+  limits={},clock,cacheClass=SettingsCache,readBudget=null,onOldestLog=null,onSources=null}={}) {
   limits=readerLimits(limits);
   readBudget??=new ReadBudget({limits,clock});
   const unpacked=await unpack(realpath(codexFolder),limits,readBudget);
-  return collect(codexFolder,{cacheDirectory,now,cacheScanBudget,limits,clock,cacheClass,unpacked},{readBudget});
+  return collect(codexFolder,{cacheDirectory,now,cacheScanBudget,limits,clock,cacheClass,unpacked,onOldestLog,onSources},{readBudget});
 }

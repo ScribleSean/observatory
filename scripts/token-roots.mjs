@@ -163,20 +163,50 @@ export function mergeProjects(results) {
   return {date:first.date,timeZone:first.timeZone,providers};
 }
 
+// The oldest log still on disk, for scripts/token-store.mjs keepTokenDays: a day is whole only after every
+// root's edge, so the latest one counts. A root that read logs but gave no edge leaves it unknown.
+function oldestLog(read,edges) {
+  if(!read.length || read.some(root=>!edges.has(root)))return {};
+  return {oldestLogAt:Math.max(...read.map(root=>edges.get(root)))};
+}
+
+// The log folders that fed each day and the folders that hold logs now, for scripts/token-store.mjs
+// keepTokenDays. Each folder becomes a hash of its root and its path under that root, so no path is kept.
+// A root that read logs but gave no folders leaves them unknown.
+function logSources(read,reported) {
+  if(!read.length || read.some(root=>!reported.has(root)))return {};
+  const byDate=new Map(),present=new Set();
+  for(const root of read) {
+    const id=folder=>createHash('sha256').update(`${root.optional?root.key:'own'}\0${folder}`).digest('hex').slice(0,16);
+    const {byDate:dates,present:folders}=reported.get(root);
+    for(const folder of folders)present.add(id(folder));
+    for(const [date,set] of dates) {
+      if(!byDate.has(date))byDate.set(date,new Set());
+      for(const folder of set)byDate.get(date).add(id(folder));
+    }
+  }
+  return {logSources:{byDate,present}};
+}
+
 export async function readClaudeRoots(roots,{cacheFor=async()=>null,read=collectClaudeUsage}={}) {
   let found;
   try {found=await readableRoots(roots,'claudeFolder');}
   catch {return {provider:'claude-code',status:'unavailable'};}
   const cacheOf=async root=>{try {return await cacheFor(root);} catch {return null;}};
-  const result=mergeClaude(await Promise.all(found.map(async root=>read(root.claudeFolder,{cacheDirectory:await cacheOf(root)}))));
-  return {...result,roots:labelsOf(found)};
+  const edges=new Map(),reported=new Map();
+  const results=await Promise.all(found.map(async root=>read(root.claudeFolder,{cacheDirectory:await cacheOf(root),
+    onOldestLog:at=>edges.set(root,at),onSources:value=>reported.set(root,value)})));
+  const result=mergeClaude(results);
+  const ok=found.filter((root,index)=>results[index]?.status==='ok');
+  return {...result,roots:labelsOf(found),...oldestLog(ok,edges),...logSources(ok,reported)};
 }
 
 export async function readCodexRoots(roots,{cacheFor,read=collectSettings}) {
   const found=await readableRoots(roots,'codexFolder');
-  const results=[];
-  for(const root of found)results.push(await read(root.codexFolder,{cacheDirectory:await cacheFor(root)}));
-  return {...mergeCodex(results),roots:labelsOf(found)};
+  const results=[],edges=new Map(),reported=new Map();
+  for(const root of found)results.push(await read(root.codexFolder,{cacheDirectory:await cacheFor(root),
+    onOldestLog:at=>edges.set(root,at),onSources:value=>reported.set(root,value)}));
+  return {...mergeCodex(results),roots:labelsOf(found),...oldestLog(found,edges),...logSources(found,reported)};
 }
 
 // The first root is this computer's own home, so its result carries the day.

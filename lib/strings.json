@@ -296,7 +296,9 @@
     "atLeast": "at least {value}, {missing}",
     "atLeastPart": "at least {value}",
     "dayNotRead": "1 day not read on {name}",
-    "daysNotRead": "{count} days not read on {name}"
+    "daysNotRead": "{count} days not read on {name}",
+    "unpricedTokens": "{count} tokens on unpriced models",
+    "unpricedTokensUnknown": "Unknown tokens on unpriced models"
   },
   "forecast": {
     "sentence": "{name} {phrase}.",

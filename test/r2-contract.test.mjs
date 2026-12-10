@@ -29,8 +29,10 @@ test('the fixture is fictional, deterministic and shaped like lib/r2-shape.mjs',
     for (const day of row.days) {
       assert.match(day.date, /^\d{4}-\d{2}-\d{2}$/);
       if (day.status === 'unavailable') { assert.equal(day.apiUsd, null); continue; }
-      const listed = day.sessions.reduce((total, session) => total + session.apiUsd, 0);
-      assert.ok(Math.abs(listed - day.apiUsd) < 0.05, `${row.host} ${day.date} sessions add up to the day`);
+      // A day with a model that has no price adds up to its priced part, and its unpriced session adds nothing.
+      const listed = day.sessions.reduce((total, session) => total + (session.apiUsd ?? 0), 0);
+      assert.ok(Math.abs(listed - (day.apiUsd ?? day.apiUsdAtLeast)) < 0.05, `${row.host} ${day.date} sessions add up to the day`);
+      if (day.apiUsd === null) assert.ok(day.unpricedTokens > 0 && day.models.some(model => model.apiUsd === null), `${row.host} ${day.date} names its unpriced model`);
       assert.ok(day.ship.onMain <= day.ship.commits);
       for (const session of day.sessions) {
         assert.match(session.id, /^[0-9a-f]{12}$/);

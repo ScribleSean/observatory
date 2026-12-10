@@ -14,15 +14,15 @@ const KEEP=['"session_meta"','"turn_context"','"event_msg"','"token_usage_record
 // The service tiers that bill at the fast rate.
 const FAST_TIERS=new Set(['priority','fast']);
 
-// 3: the request ledger (token_usage_record) and the service tier. 4: each turn's id.
-export const STATE_VERSION=4;
+// 3: the request ledger (token_usage_record) and the service tier. 4: each turn's id. 5: when a fork began.
+export const STATE_VERSION=5;
 // The ledger history reads every rollout again once when this changes (scripts/ledger-store.mjs historyPlan).
 // Bump it when the reader comes to see tokens it missed before, so days older than the rebuild window are
-// corrected. 2: compressed .jsonl.zst rollouts.
-export const BACKFILL_VERSION=2;
+// corrected. 2: compressed .jsonl.zst rollouts. 3: a rollout in both sessions and archived_sessions counts once.
+export const BACKFILL_VERSION=3;
 
 function newState(id) {
-  return {id,parent:null,kind:null,cwd:null,model:'unknown',first:null,last:null,started:false,copiedFrom:null,prior:null,
+  return {id,parent:null,kind:null,cwd:null,model:'unknown',first:null,last:null,started:false,copiedFrom:null,forkedAt:null,prior:null,
     invalid:false,turns:[],totals:[],ledger:[],tier:null,turn:null,stop:null,lastRole:null,...retryState(),writes:{},branches:[],typed:[],origin:null,task:null,prompted:false};
 }
 
@@ -71,6 +71,7 @@ export function codexEvent(state,event,{resolve,home}) {
     // A later session_meta is a parent's, copied in by a fork.
     if(state.started) {if(state.copiedFrom===null)state.copiedFrom=typeof payload.id==='string'?payload.id.toLowerCase():'';return;}
     state.started=true;
+    if(typeof payload.forked_from_id==='string' && payload.forked_from_id && Number.isFinite(at))state.forkedAt=at;
     if(typeof payload.id==='string' && payload.id)state.id=payload.id.toLowerCase();
     if(typeof payload.cwd==='string')state.cwd=payload.cwd;
     if(payload.source==='exec' || payload.originator==='codex_exec')state.origin='headless';
@@ -87,6 +88,9 @@ export function codexEvent(state,event,{resolve,home}) {
     return;
   }
   if(!Number.isFinite(at))return;
+  // An older fork copies its parent's lines with their own times, from before the fork began. They are the
+  // parent's work and count there.
+  if(state.forkedAt!==null && state.forkedAt!==undefined && at<state.forkedAt)return;
   state.first=state.first===null?at:Math.min(state.first,at);
   state.last=state.last===null?at:Math.max(state.last,at);
   if(event.type==='turn_context') {
@@ -162,6 +166,16 @@ const parseFile=(file,info,{cache,resolve,home})=>parseWithCache(file,info,{cach
   fresh:()=>newState(THREAD.exec(file)?.[1].toLowerCase() ?? transcriptBase(path.basename(file))),
   each:(state,event)=>codexEvent(state,event,{resolve,home})});
 
+const compressed=file=>file.endsWith('.zst');
+// Two copies of one rollout, as scripts/read-settings.mjs chooses: a plain and a compressed copy are told apart by
+// age, since Codex compresses a finished rollout and can leave the older plain copy behind. Two of a kind keep the
+// larger.
+function better(next,saved) {
+  if(compressed(next.file)!==compressed(saved.file))
+    return next.info.mtimeMs>saved.info.mtimeMs || (next.info.mtimeMs===saved.info.mtimeMs && compressed(next.file));
+  return next.info.size>saved.info.size;
+}
+
 async function threadNames(folder) {
   const names=new Map();
   await readLines(path.join(folder,'session_index.jsonl'),{keep:['"thread_name"']},event=>{
@@ -172,18 +186,24 @@ async function threadNames(folder) {
 
 export async function readCodexSessions(folder,{since,cache,home,platform=process.platform,deadline=Infinity,concurrency=8,maxFiles=MAX_FILES}) {
   const resolve=repositoryResolver(home,platform);
-  // Only rollouts written in the read window count toward the file cap. Older ones are kept by thread
-  // id only, so a fork can still find its parent.
-  const recent=[],byThread=new Map();
+  // A rollout can be in both sessions and archived_sessions, so one copy of each thread is read. Only rollouts
+  // written in the read window count toward the file cap, and older ones are kept so a fork can find its parent.
+  const threadOf=file=>THREAD.exec(file)?.[1].toLowerCase();
+  const found=[],active=new Set();
   for(const name of ['sessions','archived_sessions']) {
     const older=[];
-    const found=await walkFiles(path.join(folder,name),{since,match:isTranscript,maxFiles,older});
-    recent.push(...found);
-    for(const entry of [...found,...older].sort((a,b)=>a.file.localeCompare(b.file))) {
-      const thread=THREAD.exec(entry.file)?.[1].toLowerCase();
-      if(thread && !byThread.has(thread))byThread.set(thread,entry);
-    }
+    const recent=await walkFiles(path.join(folder,name),{since,match:isTranscript,maxFiles,older});
+    for(const entry of recent)active.add(entry.file);
+    found.push(...recent,...older);
   }
+  const byThread=new Map(),recent=[];
+  for(const entry of found.sort((a,b)=>a.file.localeCompare(b.file))) {
+    const thread=threadOf(entry.file);
+    if(!thread) {if(active.has(entry.file))recent.push(entry);continue;}
+    if(!byThread.has(thread) || better(entry,byThread.get(thread)))byThread.set(thread,entry);
+  }
+  const touched=new Set([...active].map(threadOf));
+  for(const [thread,entry] of byThread)if(touched.has(thread))recent.push(entry);
   const states=[];
   await eachLimited(recent,concurrency,deadline,async ({file,info})=>{states.push(await parseFile(file,info,{cache,resolve,home}));});
   // A fork's copied lines are its parent's running totals. The parent is read for them even when it is old.

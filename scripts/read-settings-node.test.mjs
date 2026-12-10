@@ -933,3 +933,66 @@ test('the request ledger wins over running totals from where it starts and count
     assert.ok(!fs.readFileSync(path.join(cache,'events.sqlite')).includes('resp-'));
   });
 });
+
+test('a running total from the turn of the first ledger record is that request, even when logged a moment before it',async()=>{
+  await inTemporary(async root=>{
+    const logs=path.join(root,'logs'),cache=privateFolder(path.join(root,'cache'));
+    const day=path.join(logs,'sessions','2026','12','01');
+    fs.mkdirSync(day,{recursive:true});fs.mkdirSync(path.join(logs,'archived_sessions'));
+    const id='0199eeee-0000-7000-8000-000000000003';
+    const stamp=offset=>new Date(Date.now()-3600_000+offset*1000).toISOString();
+    const counts=(input,cached,output)=>({input_tokens:input,cached_input_tokens:cached,cache_write_input_tokens:0,output_tokens:output,reasoning_output_tokens:0,total_tokens:input+output});
+    const snapshot=(at,total,last)=>({timestamp:stamp(at),type:'event_msg',payload:{type:'token_count',info:{total_token_usage:counts(...total),last_token_usage:counts(...last)}}});
+    const turn=(at,turnId)=>({timestamp:stamp(at),type:'turn_context',payload:{turn_id:turnId,model:'gpt-6-astra',effort:'high'}});
+    fs.writeFileSync(path.join(day,`rollout-2026-12-01T10-00-00-${id}.jsonl`),jsonl([
+      {timestamp:stamp(0),type:'session_meta',payload:{id}},
+      turn(0,'turn-a'),snapshot(1,[1000,800,50],[1000,800,50]),
+      // The first record's own turn wrote its running total a second before the record.
+      turn(2,'turn-b'),snapshot(3,[1500,1100,80],[500,300,30]),
+      {timestamp:stamp(4),type:'token_usage_record',payload:{thread_id:id,turn_id:'turn-b',response_id:'resp-1',usage:counts(500,300,30)}},
+    ]));
+    const cold=await collectSettings(logs);
+    assert.equal(sum(cold.tokenProfiles),1050+530);
+    assert.deepEqual(await collectSettings(logs,{cacheDirectory:cache}),cold);
+    assert.deepEqual(await collectSettings(logs,{cacheDirectory:cache}),cold,'a warm cache agrees');
+  });
+});
+
+test('the reader says when the oldest log still on disk was last written',async()=>{
+  await inTemporary(async root=>{
+    const logs=path.join(root,'logs');
+    fs.mkdirSync(path.join(logs,'sessions'),{recursive:true});fs.mkdirSync(path.join(logs,'archived_sessions'));
+    const stamp=now();
+    const write=(name,id,mtime)=>{
+      const file=path.join(logs,name==='old'?'archived_sessions':'sessions',`rollout-${name}.jsonl`);
+      fs.writeFileSync(file,jsonl([{type:'session_meta',timestamp:stamp,payload:{id}},{...usage(100),timestamp:stamp}]));
+      fs.utimesSync(file,mtime,mtime);
+    };
+    write('old','one',new Date('2026-09-01T16:00:00Z'));
+    write('new','two',new Date());
+    let oldest=null;
+    assert.equal((await collectSettings(logs,{onOldestLog:at=>{oldest=at;}})).status,'ok');
+    assert.equal(oldest,Date.parse('2026-09-01T16:00:00Z'));
+  });
+});
+
+const byText=(a,b)=>a.localeCompare(b);
+test('the reader says which log folders fed each day, and which hold logs now',async()=>{
+  await inTemporary(async root=>{
+    const logs=path.join(root,'logs');
+    const stamp='2026-12-01T15:00:00Z';
+    const write=(folder,id,n)=>{
+      const dir=path.join(logs,folder);
+      fs.mkdirSync(dir,{recursive:true});
+      fs.writeFileSync(path.join(dir,`rollout-${id}.jsonl`),jsonl([{type:'session_meta',timestamp:stamp,payload:{id}},{...usage(n),timestamp:stamp}]));
+    };
+    write(path.join('sessions','2026','12','01'),'one',100);
+    write('archived_sessions','two',200);
+    fs.mkdirSync(path.join(logs,'sessions','empty'),{recursive:true});
+    let sources=null;
+    assert.equal((await collectSettings(logs,{now:new Date('2026-12-02T00:00:00Z'),onSources:value=>{sources=value;}})).status,'ok');
+    const day=path.join('sessions','2026','12','01');
+    assert.deepEqual([...sources.present].sort(byText),['archived_sessions',day].sort(byText));
+    assert.deepEqual(Object.fromEntries([...sources.byDate].map(([date,set])=>[date,[...set].sort(byText)])),{'2026-12-01':['archived_sessions',day].sort(byText)});
+  });
+});
