@@ -112,10 +112,18 @@ export function historyPlan(db,{tools,now,timeZone}) {
   return {today,rebuild:datesFrom(from,today),extra};
 }
 
+// The earliest request time, or Infinity. A loop, because spreading a backfill's requests into
+// Math.min overflows the call stack past about 125,000 of them.
+function firstRequestAt(sessions) {
+  let first=Infinity;
+  for(const session of sessions)for(const request of session.requests)if(request.at<first)first=request.at;
+  return first;
+}
+
 // The dates a tool rebuilds from what was read: `from` to today, or from its first request when backfilling.
 export function datesToBuild({today,sessions,from,timeZone}) {
   if(from===null) {
-    const first=Math.min(...sessions.flatMap(session=>session.requests.map(request=>request.at)));
+    const first=firstRequestAt(sessions);
     const start=Number.isFinite(first)?dayKey(first,timeZone):today;
     return datesFrom(start<rebuildFrom(today)?start:rebuildFrom(today),today);
   }
@@ -129,7 +137,7 @@ export function datesToBuild({today,sessions,from,timeZone}) {
  */
 export function gapKnownFrom({today,sessions,from,timeZone}) {
   if(from===null)return null;
-  const first=Math.min(...sessions.flatMap(session=>session.requests.map(request=>request.at)));
+  const first=firstRequestAt(sessions);
   const window=rebuildFrom(today);
   const known=Number.isFinite(first) && dayKey(first,timeZone)<window?dayKey(first,timeZone):window;
   return known>from?known:null;
@@ -252,7 +260,7 @@ const sumOf=(rows,field)=>knownSum(rows.map(row=>row[field]));
 
 function listedSession(session,titles) {
   return {...session,title:titles?session.title ?? null:null,
-    models:capped(session.models,MAX_SESSION_MODELS,'model',rows=>({apiUsd:round(sumOf(rows,'apiUsd')),outputTokens:sumOf(rows,'outputTokens')})),
+    models:capped(session.models,MAX_SESSION_MODELS,'model',rows=>({apiUsd:round(sumOf(rows,'apiUsd')),outputTokens:sumOf(rows,'outputTokens'),totalTokens:sumOf(rows,'totalTokens')})),
     kinds:capped(session.kinds,MAX_SESSION_KINDS,'kind',rows=>({apiUsd:round(sumOf(rows,'apiUsd')),subagents:rows.reduce((sum,row)=>sum+row.subagents,0)})),
     // Repositories past the cap fold into 'other', so one that git could not read keeps the session's count Unknown.
     ship:capped(session.ship,MAX_SESSION_REPOS,'repo',rows=>({apiUsd:round(sumOf(rows,'apiUsd')),...shipOf(rows)}))};

@@ -187,3 +187,22 @@ test('a tampered history row is refused: out of order, a path for a repository, 
   assert.deepEqual(cleanLedgerHistory({host:'Mac',status:'not-connected'},{titles:true}).days,[]);
   assert.throws(()=>cleanLedgerHistory({host:'Mac',status:'bogus'},{titles:true}));
 });
+
+test('one session-day with more requests than a call can take as arguments still builds',()=>{
+  const requests=Array.from({length:200000},(_,index)=>opus(`big-${index}`,NOON+index));
+  const {days:[day]}=build([session({id:'big',requests})]);
+  assert.equal(day.sessionCount,1);
+  assert.equal(day.sessions[0].firstAt,new Date(NOON).toISOString());
+});
+
+test('each model carries all of its tokens, not only output, so a model breakdown adds up to the day',()=>{
+  const {days:[day]}=build([session({requests:[opus('a',NOON),{key:'h',at:NOON,model:'claude-haiku-5-5',values:[10,20,30,40],agent:null}]})]);
+  const opusRow=day.models.find(row=>row.model==='claude-opus-5-5');
+  assert.equal(opusRow.totalTokens,1000+10000+500+2000);
+  assert.equal(opusRow.outputTokens,2000);
+  const all=day.tokens.input+day.tokens.output+day.tokens.cacheRead+day.tokens.cacheWrite;
+  assert.equal(day.models.reduce((sum,row)=>sum+row.totalTokens,0),all);
+  const cleaned=cleanLedgerHistory(wrap([snapshotDay(day,{listSessions:true,titles:true,frozen:false})]),{titles:true});
+  assert.equal(cleaned.days[0].models.find(row=>row.model==='claude-opus-5-5').totalTokens,13500,'the snapshot keeps it');
+  assert.equal(cleaned.days[0].sessions[0].models.find(row=>row.model==='claude-haiku-5-5').totalTokens,100);
+});

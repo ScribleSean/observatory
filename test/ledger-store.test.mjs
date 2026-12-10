@@ -298,3 +298,13 @@ test('a collection that fills a gap older than the transcripts kept marks the da
     assert.equal(days.find(day=>day.date===addDays(TODAY,-24)).apiUsd,0);
   } finally {db.close();}
 }));
+
+test('a backfill with more requests than a call can take as arguments still finds its first date',()=>{
+  // Spreading this many times into Math.min overflows the stack (a real machine had 135,536 requests).
+  const many=200000,start=NOW-20*DAY;
+  const requests=Array.from({length:many},(_,index)=>({...opus(`r${index}`,start+index*1000)}));
+  const sessions=[{...record('big',start),requests}];
+  const dates=datesToBuild({today:TODAY,sessions,from:null,timeZone:TIME_ZONE});
+  assert.equal(dates[0],dayKey(start,TIME_ZONE));
+  assert.equal(gapKnownFrom({today:TODAY,sessions,from:addDays(TODAY,-40),timeZone:TIME_ZONE}),dayKey(start,TIME_ZONE));
+});
