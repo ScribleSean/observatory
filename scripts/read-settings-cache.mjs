@@ -57,6 +57,14 @@ export function cacheEvent(event,cached=false) {
       values[key]=Object.fromEntries(FIELDS.map(field=>[field,number(has(source,field)?source[field]:field==='cache_write_input_tokens'?0:null)]));
     }
     safe={type:subtype,info:values};
+  } else if(kind==='token_usage_record') {
+    let identity=get(payload,'response_id');
+    const source=get(payload,'usage');
+    if(typeof identity!=='string'||!identity||!isDict(source))return null;
+    if(cached) {
+      if(!HEX64.test(identity))return null;
+    } else identity=sha256Hex(identity);
+    safe={response_id:identity,usage:Object.fromEntries(FIELDS.map(field=>[field,number(has(source,field)?source[field]:field==='cache_write_input_tokens'?0:null)]))};
   } else if(kind==='response_item'&&(subtype==='function_call'||subtype==='custom_tool_call')) {
     let identity=get(payload,'call_id');
     if(typeof identity!=='string')return null;
@@ -190,7 +198,8 @@ export class SettingsCache {
   static signature(info) {
     // Windows path stat may report creation time as ctime while fstat reports
     // change time. Do not compare these different fields across APIs.
-    const values=[2,String(info.dev),String(info.ino),Number(info.size),String(info.mtimeNs)];
+    // Version 3 entries hold request ledger records, so an entry saved before them is read again.
+    const values=[3,String(info.dev),String(info.ino),Number(info.size),String(info.mtimeNs)];
     if(!windows)values.push(String(info.ctimeNs));
     return pyDumps(values);
   }
@@ -200,7 +209,7 @@ export class SettingsCache {
   lookup(file,expected) {
     this.readBudget?.check();
     const {maxLines,maxRetainedBytes}=this.limits;
-    const key=sha256Hex('2\0'+String(file));
+    const key=sha256Hex('3\0'+String(file));
     this.used.add(key);
     const signature=SettingsCache.signature(expected);
     if(SettingsCache.signature(fs.statSync(file,{bigint:true}))!==signature) {

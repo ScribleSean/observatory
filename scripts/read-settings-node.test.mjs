@@ -898,3 +898,38 @@ test('a compressed rollout keeps the lines of the events it uses, not tool outpu
   assert.ok(!keepsLine(line({type:'response_item',payload:{type:'function_call_output',call_id:'a',output:'function_call token_count'}})));
   assert.ok(!keepsLine(line({type:'response_item',payload:{type:'custom_tool_call_output',call_id:'a',output:'"function_call"'}})));
 });
+
+test('the request ledger wins over running totals from where it starts and counts a compaction request, cold and cached',async()=>{
+  await inTemporary(async root=>{
+    const logs=path.join(root,'logs'),cache=privateFolder(path.join(root,'cache'));
+    const day=path.join(logs,'sessions','2026','12','01');
+    fs.mkdirSync(day,{recursive:true});fs.mkdirSync(path.join(logs,'archived_sessions'));
+    const parent='0199eeee-0000-7000-8000-000000000001',fork='0199eeee-0000-7000-8000-000000000002';
+    const stamp=offset=>new Date(Date.now()-3600_000+offset*1000).toISOString();
+    const counts=(input,cached,output)=>({input_tokens:input,cached_input_tokens:cached,cache_write_input_tokens:0,output_tokens:output,reasoning_output_tokens:0,total_tokens:input+output});
+    const snapshot=(at,total,last)=>({timestamp:stamp(at),type:'event_msg',payload:{type:'token_count',info:{total_token_usage:counts(...total),last_token_usage:counts(...last)}}});
+    const record=(at,id,values)=>({timestamp:stamp(at),type:'token_usage_record',payload:{thread_id:parent,turn_id:'t',response_id:id,usage:counts(...values)}});
+    const turn=at=>({timestamp:stamp(at),type:'turn_context',payload:{turn_id:`turn-${at}`,model:'gpt-6-astra',effort:'high'}});
+    fs.writeFileSync(path.join(day,`rollout-2026-12-01T10-00-00-${parent}.jsonl`),jsonl([
+      {timestamp:stamp(0),type:'session_meta',payload:{id:parent}},turn(0),
+      // Running totals only, before the ledger starts.
+      snapshot(1,[1000,800,50],[1000,800,50]),
+      turn(2),
+      // From here every request has a record, and its snapshot is not counted again.
+      record(3,'resp-1',[500,300,30]),snapshot(3,[1500,1100,80],[500,300,30]),
+      // A compaction request the running totals never show.
+      record(4,'resp-2',[4000,0,200]),
+    ]));
+    fs.writeFileSync(path.join(day,`rollout-2026-12-01T10-01-00-${fork}.jsonl`),jsonl([
+      {timestamp:stamp(5),type:'session_meta',payload:{id:fork,forked_from_id:parent}},turn(5),
+      record(3,'resp-1',[500,300,30]),record(6,'resp-3',[100,0,10]),
+    ]));
+    const cold=await collectSettings(logs);
+    assert.equal(sum(cold.tokenProfiles),1050+530+4200+110);
+    assert.equal(sum(cold.profiles),1050+530+4200+110);
+    assert.equal(cold.hourTotals.flatMap(row=>row.hours).reduce((n,v)=>n+v,0),1050+530+4200+110);
+    assert.deepEqual(await collectSettings(logs,{cacheDirectory:cache}),cold);
+    assert.deepEqual(await collectSettings(logs,{cacheDirectory:cache}),cold,'a warm cache agrees');
+    assert.ok(!fs.readFileSync(path.join(cache,'events.sqlite')).includes('resp-'));
+  });
+});

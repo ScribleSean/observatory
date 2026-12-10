@@ -502,6 +502,14 @@ export function validEvent(event) {
 }
 
 const counters=source=>FIELDS.map(k=>number(has(source,k)?source[k]:k==='cache_write_input_tokens'?0:null));
+// One request's token row, or null when its counts do not add up.
+function tokenValues([input,cachedInput,cacheWrite,output,reasoning,total]) {
+  if([input,cachedInput,cacheWrite,output,reasoning,total].some(v=>v<0)||total===0)return null;
+  // Codex input includes cache reads and writes. Output includes reasoning.
+  const uncached=input-cachedInput-cacheWrite;
+  if(uncached<0||Math.abs(input+output-total)>1)return null;
+  return [uncached,cachedInput,cacheWrite,output,reasoning,total];
+}
 
 function runningTotal(event) {
   if(!validEvent(event))return null;
@@ -536,6 +544,7 @@ export function summarize(events,cutoff,{retained=null,seen=null,hourTotals=null
   let turnKey=null,turnKeyIdentity=null;
   const profiles=new Map(),tools=new Map();
   const seenCalls=new Set();
+  const adds=[];
   let started=false,copies=null;
   for(const event of events) {
     readBudget?.check();
@@ -602,6 +611,18 @@ export function summarize(events,cutoff,{retained=null,seen=null,hourTotals=null
         else tools.set(key,{date,category,tool,namespace,count:1});
       }
     }
+    // Codex's request ledger: one record per billed request, compaction included, which the running
+    // totals never show. From a rollout's first record on, its running totals are not counted.
+    if(get(event,'type')==='token_usage_record') {
+      const responseId=get(p,'response_id'),raw=get(p,'usage');
+      if(typeof responseId!=='string'||!responseId||!isDict(raw))continue;
+      const delta=counters(raw);
+      if(delta.some(isNone))continue;
+      const values=tokenValues(delta);
+      if(values===null)continue;
+      adds.push({utc,ledger:true,identity:`r:${responseId}`,date,hour:local.hour,model,effort,speed,values,atOrAfterCutoff});
+      continue;
+    }
     if(get(event,'type')!=='event_msg'||get(p,'type')!=='token_count')continue;
     const info=()=>{
       const value=pyOr(get(p,'info'),{});
@@ -621,24 +642,33 @@ export function summarize(events,cutoff,{retained=null,seen=null,hourTotals=null
       delta=counters(last);
       if(delta.some(isNone))continue;
     }
-    const [input,cachedInput,cacheWrite,output,reasoning,total]=delta;
-    if(delta.some(v=>v<0)||total===0)continue;
-    // Codex input includes cache reads and writes. Output includes reasoning.
-    const uncached=input-cachedInput-cacheWrite;
-    if(uncached<0||Math.abs(input+output-total)>1)continue;
+    const values=tokenValues(delta);
+    if(values===null)continue;
+    let identity=null;
     if(seen!==null&&!isNone(turnKey)) {
       if(turnKeyIdentity===null)throw new PyTypeError('unhashable type');
-      const identity=JSON.stringify([turnKeyIdentity,isoformat(stamp),model,effort,speed,current,delta]);
-      if(seen.has(identity))continue;
-      seen.add(identity);
+      identity=JSON.stringify([turnKeyIdentity,isoformat(stamp),model,effort,speed,current,delta]);
     }
+    adds.push({utc,ledger:false,identity,date,hour:local.hour,model,effort,speed,values,atOrAfterCutoff});
+  }
+  // Running totals from before the first record, then the records, as scripts/sources/codex.mjs codexTurns.
+  // A fork that repeats a parent's record counts it once.
+  const start=adds.reduce((first,add)=>add.ledger&&add.utc!==null&&add.utc<first?add.utc:first,Infinity);
+  const ledgerSeen=seen??new Set();
+  for(const add of adds) {
+    if(!add.ledger&&start!==Infinity&&!(add.utc<start))continue;
+    const once=add.ledger?ledgerSeen:seen;
+    if(once!==null&&add.identity!==null) {
+      if(once.has(add.identity))continue;
+      once.add(add.identity);
+    }
+    const {date,model,effort,speed,values}=add;
     if(hourTotals!==null) {
       if(!hourTotals.has(date))hourTotals.set(date,Array(24).fill(0));
-      hourTotals.get(date)[local.hour]+=total;
+      hourTotals.get(date)[add.hour]+=values[5];
     }
     const key=JSON.stringify([date,model,effort,speed]);
-    const destinations=[...(retained!==null?[retained]:[]),...(atOrAfterCutoff()?[profiles]:[])];
-    const values=[uncached,cachedInput,cacheWrite,output,reasoning,total];
+    const destinations=[...(retained!==null?[retained]:[]),...(add.atOrAfterCutoff()?[profiles]:[])];
     for(const destination of destinations) {
       if(!destination.has(key))destination.set(key,{date,model,effort,speed,inputTokens:0,cacheReadTokens:0,cacheCreationTokens:0,outputTokens:0,reasoningOutputTokens:0,totalTokens:0});
       const row=destination.get(key);
@@ -695,7 +725,7 @@ export function openForReading(file) {
 // events are needed is decompressed later, one at a time, and only when a cache has no events for it.
 // The markers are quoted JSON strings, so "function_call" does not match a function_call_output line,
 // which holds a tool's output and is most of a rollout.
-const KEEP=['session_meta','turn_context','token_count','function_call','custom_tool_call','thread_settings_applied'].map(text=>Buffer.from(`"${text}"`));
+const KEEP=['session_meta','turn_context','token_count','token_usage_record','function_call','custom_tool_call','thread_settings_applied'].map(text=>Buffer.from(`"${text}"`));
 export const keepsLine=line=>KEEP.some(marker=>line.indexOf(marker)>=0);
 export const compressed=file=>isCompressed(windows?file.toLowerCase():file);
 class Enough extends Error {}
