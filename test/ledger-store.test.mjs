@@ -6,13 +6,13 @@ import {mkdir,readFile,readdir,stat,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {withFolder,testConfig} from './helpers.mjs';
 import {claudeAssistant,claudePrompt,claudeTitle,writeClaude,makeRepo,git} from './ledger-fixtures.mjs';
-import {openLedgerStore,historyPlan,datesToBuild,gapKnownFrom,applyTitlesSetting,writeHistory,historyRow,recheckOnMain,keepGrokDays,applyOnMain,rebuildFrom} from '../scripts/ledger-store.mjs';
+import {snapshotDay,openLedgerStore,historyPlan,datesToBuild,gapKnownFrom,applyTitlesSetting,writeHistory,historyRow,recheckOnMain,keepGrokDays,applyOnMain,rebuildFrom} from '../scripts/ledger-store.mjs';
 import {buildLedgerHistory,addDays} from '../scripts/ledger-history.mjs';
 import {readLedgerSources,claude,codex} from '../scripts/sources/index.mjs';
 import {memoryCache} from '../scripts/sources/parse-cache.mjs';
 import {buildSnapshot} from '../scripts/collect.mjs';
 import {serializeSnapshot} from '../scripts/snapshot-size.mjs';
-import {cleanLedgerHistory,REDERIVE_DAYS,SESSION_DAYS,ONMAIN_RECHECK_DAYS} from '../lib/r2-shape.mjs';
+import {cleanLedgerHistory,REDERIVE_DAYS,SESSION_DAYS,ONMAIN_RECHECK_DAYS,MAX_SESSION_MODELS} from '../lib/r2-shape.mjs';
 import {dayKey} from '../scripts/read-projects.mjs';
 import {TIME_ZONE} from '../lib/timezone.mjs';
 
@@ -358,3 +358,12 @@ test('a day saved before each model total was kept gets it exactly from a one-mo
     assert.equal(model(mixed,'claude-haiku-4-5').totalTokensAtLeast,300);
   } finally {db.close();}
 }));
+
+test('a session saved before model totals, with more models than are listed, folds the rest without NaN',()=>{
+  const models=Array.from({length:MAX_SESSION_MODELS+6},(_,index)=>({model:`claude-m${index}`,apiUsd:1,outputTokens:5}));
+  const day={date:'2026-10-01',tool:'claude',models,sessions:[{id:'s',tokens:{input:400,cacheRead:300,cacheWrite:200,output:100},models,kinds:[],ship:[]}],repos:[]};
+  const other=snapshotDay(day,{listSessions:true,titles:false,frozen:true}).sessions[0].models.at(-1);
+  assert.equal(other.model,'other');
+  assert.equal(other.totalTokens,null,'a lower bound, not a total');
+  assert.equal(other.totalTokensAtLeast,35);
+});

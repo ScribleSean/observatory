@@ -274,7 +274,8 @@ function capped(rows,max,key,merge) {
   const folded=merge(existing?[existing,...rest]:rest);
   return [...kept.filter(row=>row!==existing),{...folded,[key]:'other'}];
 }
-const sumOf=(rows,field)=>knownSum(rows.map(row=>row[field]));
+// A field a row does not have (one saved before the field existed) is Unknown, never NaN.
+const sumOf=(rows,field)=>knownSum(rows.map(row=>row[field] ?? null));
 
 function listedSession(session,titles) {
   return {...session,title:titles?session.title ?? null:null,
