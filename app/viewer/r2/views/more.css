@@ -81,6 +81,10 @@ td .sub{font-size:var(--fs-small);color:var(--faint);white-space:normal}
 .more .side>.blk{flex:1 1 auto}
 .more .tail{grid-column:span 12;display:flex;gap:var(--gap);min-width:0}
 .more .tail>.blk{flex:1 1 0;min-width:0}
+@media (min-width:1101px){
+  .more .tail.rows{flex-wrap:wrap}
+  .more .tail.rows>.blk{flex:1 1 calc((100% - 2 * var(--gap)) / 3)}
+}
 @media (max-width:1100px){
   .grid.more{display:flex;flex-wrap:wrap}
   .grid.more>*,.more .side>*,.more .tail>*{flex:1 1 100%;min-width:0}

@@ -46,7 +46,7 @@ export function TokensBody({ vm, now, open }: TokensData) {
       <Block title="Spend by model" sub="API equivalent">
         <div className="bb"><BarList items={partBars(vm.spend.breakdowns.model)} format={money} accent limit={6} /></div>
       </Block>
-      <Tail>
+      <Tail rows>
       {tools.length > 1 && <Block title="Tokens by tool" sub="all token kinds">
         <div className="bb"><BarList items={partBars(tools)} format={tokens} limit={6} /></div>
       </Block>}

@@ -89,7 +89,8 @@ type Span = 4 | 6 | 8 | 12;
 /** A span 4 column beside a span 8 block: its blocks share the spare height, so both bottoms meet. */
 export const Side = ({ children }: { children: ReactNode }) => <div className="side">{children}</div>;
 /** The span 4 blocks that close a view, in one row of equal parts, so no cell is left empty. */
-export const Tail = ({ children }: { children: ReactNode }) => <div className="tail">{children}</div>;
+/** The blocks that close a view, in one row, or with `rows` in rows of three. */
+export const Tail = ({ children, rows = false }: { children: ReactNode; rows?: boolean }) => <div className={rows ? 'tail rows' : 'tail'}>{children}</div>;
 
 export function Block({ span = 4, title, sub, right, foot, className = '', children, label }: {
   span?: Span; title?: ReactNode; sub?: ReactNode; right?: ReactNode; foot?: ReactNode; className?: string; children?: ReactNode; label?: string;
