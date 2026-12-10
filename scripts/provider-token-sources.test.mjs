@@ -96,7 +96,10 @@ test('estimates copy local and peer Claude rows without changing exchanged input
           assert.equal(model.apiEstimate.excluded,1);
         }
       }
-      assert.deepEqual(day.apiEstimate,{...estimate([original.models[0]]),excluded:2});
+      // Two of three models are unpriced, so the day is Unknown with the priced model as its lower bound.
+      const priced=estimate([original.models[0]]);
+      assert.deepEqual(day.apiEstimate,{...priced,usd:null,parts:null,usdAtLeast:priced.usd,
+        unpricedTokens:original.models[1].totalTokens+original.models[2].totalTokens,excluded:2});
       assert.equal(Object.hasOwn(original,'apiEstimate'),false);
     }
   }

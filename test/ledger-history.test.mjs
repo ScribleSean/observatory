@@ -53,6 +53,9 @@ test('a day with nothing in it is a known zero, and a day only the session could
   const unpriced=build([session({requests:[{key:'x',at:NOON,model:'claude-future-9',values:[1,1,1,1],agent:null}]}),session()]).days[0];
   assert.equal(unpriced.apiUsd,null,'an unpriced model is Unknown, never 0');
   assert.equal(unpriced.models.find(model=>model.model==='claude-future-9').apiUsd,null);
+  // The day keeps what a lower bound needs: each priced model's own spend and the unpriced model's tokens.
+  assert.ok(unpriced.models.filter(model=>model.model!=='claude-future-9').every(model=>model.apiUsd>0));
+  assert.equal(unpriced.models.find(model=>model.model==='claude-future-9').totalTokens,4);
 });
 
 test('spend splits by model, kind, origin and repository, and a request a fork copied counts once',()=>{
