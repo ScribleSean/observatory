@@ -518,3 +518,49 @@ test('a request with no prompt caching may leave out both cache counts, and they
     await log(root, 'two.jsonl', event('m3', 'r3', { input_tokens: 5, cache_read_input_tokens: -1, output_tokens: 1 }));
     assert.equal((await read(root)).status, 'unavailable');
   }));
+
+// A transcript saved compressed as .jsonl.zst.
+const zlib = (await import('node:zlib')).default;
+const zstd = typeof zlib.zstdCompressSync === 'function';
+async function compress(file) {
+  await writeFile(`${file}.zst`, zlib.zstdCompressSync(await readFile(file)));
+  await rm(file);
+}
+async function transcripts(root) {
+  const skipped = JSON.stringify({ type: 'user', message: { content: 'PRIVATE'.repeat(400) } }) + '\n';
+  return [
+    await log(root, 'main.jsonl', event('m1', 'r1', usage(10, 20, 30, 1)) + skipped + event('m1', 'r1', usage(10, 20, 30, 5)) + event('m2', 'r2', usage(1, 2, 3, 4), { timestamp: '2026-09-24T12:00:00Z' })),
+    await log(root, path.join('main', 'subagents', 'agent-a1.jsonl'), event('m3', 'r3', usage(7, 0, 0, 2), { model: 'claude-opus-5-5' })),
+  ];
+}
+const limits = { MAX_LINE_BYTES: 1000 };
+
+test('a compressed .jsonl.zst transcript reads the same as the plain one, cold and cached', { skip: !zstd && 'this Node has no zstd' }, async () =>
+  fixture(async (root) => {
+    const files = await transcripts(root);
+    const plain = await read(root, { limits });
+    assert.equal(plain.status, 'ok');
+    for (const file of files) await compress(file);
+    assert.deepEqual(await read(root, { limits }), plain);
+    const cache = path.join(root, 'cache');
+    await mkdir(cache);
+    assert.deepEqual(await read(root, { limits, cacheDirectory: cache }), plain);
+    assert.deepEqual(await read(root, { limits, cacheDirectory: cache }), plain, 'a warm cache agrees');
+    // An assistant line too long to read still withholds the report.
+    await log(root, 'long.jsonl', event('m9', 'r9', usage(1, 1, 1, 1)).replace('PRIVATE', 'x'.repeat(2000)));
+    await compress(path.join(root, 'projects', 'a', 'long.jsonl'));
+    assert.equal((await read(root, { limits })).status, 'unavailable');
+  }));
+
+test('without zstd in Node a compressed transcript makes Claude Code Unknown, not smaller', { skip: !zstd && 'this Node has no zstd' }, async () =>
+  fixture(async (root) => {
+    const [file] = await transcripts(root);
+    await compress(file);
+    const saved = Object.getOwnPropertyDescriptor(zlib, 'createZstdDecompress');
+    Object.defineProperty(zlib, 'createZstdDecompress', { ...saved, value: undefined });
+    try {
+      assert.equal((await read(root, { limits })).status, 'unavailable');
+    } finally {
+      Object.defineProperty(zlib, 'createZstdDecompress', saved);
+    }
+  }));
