@@ -16,7 +16,7 @@ import {dateFloorMs} from '../ledger-history.mjs';
 
 const CHANNELS=['input','cacheRead','cacheWrite','output'];
 const sum=values=>values.reduce((a,b)=>a+b,0);
-const empty=()=>({input:0,cacheRead:0,cacheWrite:0,output:0,total:0});
+const empty=()=>({input:0,cacheRead:0,cacheWrite:0,output:0,total:0,usd:0,unpriced:0});
 const add=(into,values)=>{CHANNELS.forEach((key,index)=>{into[key]+=values[index];});into.total+=sum(values);};
 
 /** The summary's day buckets as {provider -> day -> model -> counts}, with its window and time zone. */
@@ -29,7 +29,7 @@ export function summaryRows(raw) {
     const values=[totals.uncachedInputTokens,totals.cachedInputTokens,totals.cacheCreationTokens,totals.outputTokens].map(value=>Number.isSafeInteger(value)?value:0);
     const key=`${bucket.provider}\0${bucket.day}\0${bucket.model}`;
     const row=rows.get(key) ?? {provider:bucket.provider,day:bucket.day,model:bucket.model,...empty()};
-    add(row,values);rows.set(key,row);
+    add(row,values);row.usd+=Number.isFinite(bucket.costUsd)?bucket.costUsd:0;rows.set(key,row);
   }
   return {timeZone:summary.timeZone,sinceDay:summary.sinceDay,untilDay:summary.untilDay,rows:[...rows.values()]};
 }
@@ -44,7 +44,9 @@ export function ledgerRows(tools,{timeZone,sinceDay,untilDay}) {
       if(day<sinceDay || day>untilDay)continue;
       const key=`${tool.source.id}\0${day}\0${request.model}`;
       const row=rows.get(key) ?? {provider:tool.source.id,day,model:request.model,...empty()};
-      add(row,request.values);rows.set(key,row);
+      add(row,request.values);
+      if(request.usd===null)row.unpriced+=sum(request.values);else row.usd+=request.usd;
+      rows.set(key,row);
       const own=sessions.get(tool.source.id) ?? new Set();own.add(session.id);sessions.set(tool.source.id,own);
     }
   }
@@ -55,15 +57,15 @@ export function ledgerRows(tools,{timeZone,sinceDay,untilDay}) {
 export function compare(theirs,ours,{top=15}={}) {
   const key=row=>`${row.provider}\0${row.day}\0${row.model}`;
   const all=new Map();
-  for(const row of theirs)all.set(key(row),{provider:row.provider,day:row.day,model:row.model,theirs:row.total,ours:0});
+  for(const row of theirs)all.set(key(row),{provider:row.provider,day:row.day,model:row.model,theirs:row.total,ours:0,theirsUsd:row.usd,oursUsd:0,unpriced:0});
   for(const row of ours) {
-    const entry=all.get(key(row)) ?? {provider:row.provider,day:row.day,model:row.model,theirs:0,ours:0};
-    entry.ours=row.total;all.set(key(row),entry);
+    const entry=all.get(key(row)) ?? {provider:row.provider,day:row.day,model:row.model,theirs:0,ours:0,theirsUsd:0,oursUsd:0,unpriced:0};
+    entry.ours=row.total;entry.oursUsd=row.usd;entry.unpriced=row.unpriced;all.set(key(row),entry);
   }
   const providers=new Map();
   for(const entry of all.values()) {
-    const total=providers.get(entry.provider) ?? {provider:entry.provider,theirs:0,ours:0,days:new Map()};
-    total.theirs+=entry.theirs;total.ours+=entry.ours;
+    const total=providers.get(entry.provider) ?? {provider:entry.provider,theirs:0,ours:0,theirsUsd:0,oursUsd:0,unpriced:0,days:new Map()};
+    total.theirs+=entry.theirs;total.ours+=entry.ours;total.theirsUsd+=entry.theirsUsd;total.oursUsd+=entry.oursUsd;total.unpriced+=entry.unpriced;
     const day=total.days.get(entry.day) ?? {theirs:0,ours:0};day.theirs+=entry.theirs;day.ours+=entry.ours;total.days.set(entry.day,day);
     providers.set(entry.provider,total);
   }
@@ -101,7 +103,8 @@ async function main() {
   console.log(`Window ${window.sinceDay}..${window.untilDay} in ${window.timeZone}, read in ${result.readSeconds}s`);
   for(const row of result.unavailable)console.log(`UNAVAILABLE ${row.tool} (${row.reason})`);
   for(const row of result.providers)
-    console.log(`${row.provider.padEnd(12)} theirs ${billions(row.theirs)}  ours ${billions(row.ours)}  delta ${percent(row.share)}  days over 0.5%: ${row.daysOff} of ${row.days}`);
+    console.log(`${row.provider.padEnd(12)} theirs ${billions(row.theirs)}  ours ${billions(row.ours)}  delta ${percent(row.share)}  days over 0.5%: ${row.daysOff} of ${row.days}`+
+      `  cost theirs $${row.theirsUsd.toFixed(0)} ours $${row.oursUsd.toFixed(0)} (+ ${billions(row.unpriced)} unpriced)`);
   console.log('Sessions (ours):',JSON.stringify(result.sessions));
   console.log('Largest day and model deltas:');
   for(const row of result.largest)console.log(`  ${row.day} ${row.provider} ${row.model}: theirs ${row.theirs} ours ${row.ours} (${row.delta>0?'+':''}${row.delta})`);
