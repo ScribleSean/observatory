@@ -402,3 +402,40 @@ test('a compressed transcript larger than the cap makes its tool Unknown, not sm
     assert.equal(seen,1);
   });
 });
+
+test('Codex: the request ledger wins over running totals from where it starts, counts compaction spend, and a fork copy counts once',async()=>{
+  await withFolder(async home=>{
+    const parent='55555555-5555-4555-8555-555555555555',child='66666666-6666-4666-8666-666666666666';
+    const usage=([input,cached,output])=>({input_tokens:input,cached_input_tokens:cached,cache_write_input_tokens:0,output_tokens:output,reasoning_output_tokens:0,total_tokens:input+output});
+    const record=(at,id,counts)=>({type:'token_usage_record',timestamp:iso(at),payload:{thread_id:parent,turn_id:'t',response_id:id,usage:usage(counts)}});
+    const settings=(at,tier)=>({type:'event_msg',timestamp:iso(at),payload:{type:'thread_settings_applied',thread_id:parent,thread_settings:{model:'gpt-6-sol',service_tier:tier}}});
+    await writeCodex(home,parent,[
+      {type:'session_meta',timestamp:iso(T),payload:{id:parent,cwd:home,source:'cli'}},
+      {type:'turn_context',timestamp:iso(T),payload:{model:'gpt-6-sol',cwd:home}},
+      // An older turn with running totals only.
+      codexToken(T+MIN,[1000,800,50],[1000,800,50]),
+      settings(T+2*MIN,'priority'),
+      // From here the ledger has every request. Its token_count snapshots are not counted again.
+      record(T+3*MIN,'resp-1',[500,300,30]),
+      codexToken(T+3*MIN,[1500,1100,80],[500,300,30]),
+      // A compaction request the running totals never show.
+      record(T+4*MIN,'resp-2',[4000,0,200]),
+    ]);
+    await writeCodex(home,child,[
+      {type:'session_meta',timestamp:iso(T+5*MIN),payload:{id:child,cwd:home,forked_from_id:parent}},
+      {type:'session_meta',timestamp:iso(T),payload:{id:parent,cwd:home}},
+      {type:'turn_context',timestamp:iso(T+5*MIN),payload:{model:'gpt-6-sol',cwd:home}},
+      record(T+3*MIN,'resp-1',[500,300,30]),
+      record(T+6*MIN,'resp-3',[100,0,10]),
+    ]);
+    const tools=(await read(home)).tools;
+    const codexTool=tools.find(tool=>tool.source.id==='codex');
+    const all=codexTool.sessions.flatMap(session=>session.requests);
+    const {priced}=await import('../scripts/ledger.mjs');
+    const kept=[...priced(codexTool.sessions).values()].flat();
+    assert.deepEqual(kept.map(request=>request.values).sort(byJson),[[200,800,0,50],[200,300,0,30],[4000,0,0,200],[100,0,0,10]].sort(byJson));
+    assert.ok(all.length>=4);
+    assert.equal(kept.find(request=>request.values[0]===4000).speed,'fast','priority is the fast tier');
+    assert.equal(kept.find(request=>request.values[1]===800).speed,null,'before the tier was set');
+  });
+});

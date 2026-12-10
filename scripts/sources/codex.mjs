@@ -10,13 +10,16 @@ import {MAX_FILES,walkFiles,eachLimited,cleanTitle,parseWithCache,notePrompt} fr
 
 const object=value=>value!==null && typeof value==='object' && !Array.isArray(value);
 const THREAD=/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(?:\.zst)?$/i;
-const KEEP=['"session_meta"','"turn_context"','"event_msg"','"function_call','"custom_tool_call'];
+const KEEP=['"session_meta"','"turn_context"','"event_msg"','"token_usage_record"','"function_call','"custom_tool_call','"local_shell_call"'];
+// The service tiers that bill at the fast rate.
+const FAST_TIERS=new Set(['priority','fast']);
 
-export const STATE_VERSION=2;
+// 3: the request ledger (token_usage_record) and the service tier.
+export const STATE_VERSION=3;
 
 function newState(id) {
   return {id,parent:null,kind:null,cwd:null,model:'unknown',first:null,last:null,started:false,copiedFrom:null,prior:null,
-    invalid:false,turns:[],totals:[],stop:null,lastRole:null,...retryState(),writes:{},branches:[],typed:[],origin:null,task:null,prompted:false};
+    invalid:false,turns:[],totals:[],ledger:[],tier:null,stop:null,lastRole:null,...retryState(),writes:{},branches:[],typed:[],origin:null,task:null,prompted:false};
 }
 
 const json=text=>{try {return JSON.parse(text);} catch {return null;}};
@@ -87,7 +90,23 @@ export function codexEvent(state,event,{resolve,home}) {
     if(typeof payload.cwd==='string')state.cwd=payload.cwd;
     return;
   }
+  // Codex's request ledger: one line per billed request, keyed by its response id. Where a rollout has it,
+  // it is complete (it includes compaction requests the running totals leave out), so from its first line on
+  // the token_count snapshots are not counted (scripts/sources/codex.mjs codexTurns).
+  if(event.type==='token_usage_record') {
+    if(typeof payload.response_id!=='string' || !payload.response_id || !object(payload.usage))return;
+    const values=codexTurn(payload.usage);
+    if(values==='invalid') {state.invalid=true;return;}
+    if(values==='empty')return;
+    state.ledger.push([at,state.model,...values,`r:${payload.response_id}`,state.tier]);
+    return;
+  }
   if(event.type==='event_msg') {
+    if(payload.type==='thread_settings_applied' && object(payload.thread_settings)) {
+      const tier=payload.thread_settings.service_tier;
+      state.tier=typeof tier==='string' && FAST_TIERS.has(tier)?'fast':null;
+      return;
+    }
     if(payload.type==='task_started') {state.stop=null;state.lastRole='assistant';}
     else if(payload.type==='task_complete' || payload.type==='turn_aborted') {state.stop='end_turn';state.lastRole='assistant';}
     else if(payload.type==='user_message') {state.typed.push(at);state.lastRole='user';state.stop=null;notePrompt(state,payload.message);}
@@ -104,7 +123,7 @@ export function codexEvent(state,event,{resolve,home}) {
     const values=codexTurn(last);
     if(values==='invalid') {state.invalid=true;return;}
     if(values==='empty')return;
-    state.turns.push([at,state.model,...values,running]);
+    state.turns.push([at,state.model,...values,running,state.tier]);
     return;
   }
   if(event.type!=='response_item')return;
@@ -176,7 +195,7 @@ export async function readCodexSessions(folder,{since,cache,home,platform=proces
     const copies=state.copiedFrom===null?new Set():parentTotals.get(state.copiedFrom);
     // Copies whose parent log is gone cannot be told apart, so the session's tokens are Unknown.
     if(copies===null || state.invalid)row.unknown=true;
-    kept.set(state,state.turns.filter(turn=>{
+    kept.set(state,codexTurns(state).filter(turn=>{
       if(copies?.has(turn[6]))return false;
       const identity=`${turn[0]}\0${turn[6]}`;
       if(seen.has(identity))return false;
@@ -187,12 +206,22 @@ export async function readCodexSessions(folder,{since,cache,home,platform=proces
   return [...sessions.values()].map(row=>toRecord(row,names,resolve,kept));
 }
 
+// A rollout's requests: snapshot turns from before its request ledger starts, then the ledger.
+export function codexTurns(state) {
+  const ledger=state.ledger ?? [];
+  if(!ledger.length)return state.turns;
+  const start=ledger.reduce((first,turn)=>Math.min(first,turn[0]),Infinity);
+  return [...state.turns.filter(turn=>turn[0]<start),...ledger];
+}
+
 function toRecord({id,main,parts,unknown},names,resolve,kept) {
   const requests=[],agents=[],writes=[],branches=[],runs=[];
   for(const state of parts) {
     const agent=state.parent?state.id:null;
     if(agent)agents.push({key:agent,kind:state.kind ?? 'other'});
-    kept.get(state).forEach(([at,model,input,cacheRead,cacheWrite,output,running],index)=>requests.push({key:`${state.id}:${index}:${running}`,at,model,values:[input,cacheRead,cacheWrite,output],agent}));
+    // A ledger request's key is its response id alone, so a fork's copy of it counts once (scripts/ledger.mjs priced).
+    kept.get(state).forEach(([at,model,input,cacheRead,cacheWrite,output,running,speed=null],index)=>requests.push({
+      key:running.startsWith('r:')?`codex:${running}`:`${state.id}:${index}:${running}`,at,model,values:[input,cacheRead,cacheWrite,output],agent,speed}));
     for(const [repo,seconds] of Object.entries(state.writes))for(const second of seconds)writes.push({repo,at:second*1000});
     for(const [repo,name,at] of state.branches)branches.push({repo,name,at});
     runs.push(...retryRuns(state));
