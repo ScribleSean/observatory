@@ -278,7 +278,7 @@ const sumOf=(rows,field)=>knownSum(rows.map(row=>row[field]));
 
 function listedSession(session,titles) {
   return {...session,title:titles?session.title ?? null:null,
-    models:capped(session.models,MAX_SESSION_MODELS,'model',rows=>({apiUsd:round(sumOf(rows,'apiUsd')),outputTokens:sumOf(rows,'outputTokens'),totalTokens:sumOf(rows,'totalTokens')})),
+    models:capped(session.models,MAX_SESSION_MODELS,'model',rows=>({apiUsd:round(sumOf(rows,'apiUsd')),outputTokens:sumOf(rows,'outputTokens'),...modelTotal(rows)})),
     kinds:capped(session.kinds,MAX_SESSION_KINDS,'kind',rows=>({apiUsd:round(sumOf(rows,'apiUsd')),subagents:rows.reduce((sum,row)=>sum+row.subagents,0)})),
     // Repositories past the cap fold into 'other', so one that git could not read keeps the session's count Unknown.
     ship:capped(session.ship,MAX_SESSION_REPOS,'repo',rows=>({apiUsd:round(sumOf(rows,'apiUsd')),...shipOf(rows)}))};
@@ -296,8 +296,38 @@ export function foldSessions(day,sessions) {
     rows:[...prior.rows,...sessions.map((session,index)=>[session.id,session.apiUsd,ships[index].commits,ships[index].onMain])]};
 }
 
+// The total tokens of model rows added together: known when every row's is, else a lower bound.
+function modelTotal(rows) {
+  const totalTokens=sumOf(rows,'totalTokens');
+  return totalTokens===null?{totalTokens,totalTokensAtLeast:rows.reduce((sum,row)=>sum+(row.totalTokens ?? row.totalTokensAtLeast),0)}:{totalTokens};
+}
+
+/**
+ * A day saved before each model's total tokens was kept has only its output tokens. A session that ran one
+ * model gives that model's total exactly: the session's tokens. Otherwise the model's total is Unknown, and
+ * the tokens known to be its own (exact sessions, and its output in the others) are kept as a lower bound.
+ */
+export function withModelTotals(day) {
+  const missing=models=>models.some(model=>model.totalTokens===undefined);
+  if(!missing(day.models) && !day.sessions.some(session=>missing(session.models)))return day;
+  const sessions=day.sessions.map(session=>{
+    if(!missing(session.models))return session;
+    const whole=session.models.length===1?knownSum(Object.values(session.tokens)):null;
+    return {...session,models:session.models.map(model=>model.totalTokens!==undefined?model
+      :whole!==null?{...model,totalTokens:whole}:{...model,totalTokens:null,totalTokensAtLeast:model.outputTokens})};
+  });
+  const models=day.models.map(model=>{
+    if(model.totalTokens!==undefined)return model;
+    const own=sessions.flatMap(session=>session.models.filter(row=>row.model===model.model));
+    const total=own.length?modelTotal(own):{totalTokens:null,totalTokensAtLeast:model.outputTokens};
+    return {...model,...(total.totalTokens===null?{totalTokens:null,totalTokensAtLeast:Math.max(total.totalTokensAtLeast,model.outputTokens)}:total)};
+  });
+  return {...day,models,sessions};
+}
+
 // One stored day as the snapshot carries it.
-export function snapshotDay(day,{listSessions,titles,frozen}) {
+export function snapshotDay(stored,{listSessions,titles,frozen}) {
+  const day=withModelTotals(stored);
   const {sessions,other:_other,...rest}=day;
   const listed=listSessions?sessions.slice(0,SESSION_DAY_TOP):[];
   const shaped={...rest,frozen,repos:day.repos.slice(0,MAX_DAY_REPOS),sessions:listed.map(session=>listedSession(session,titles)),other:null};

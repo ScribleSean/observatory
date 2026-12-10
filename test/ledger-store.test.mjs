@@ -335,3 +335,26 @@ test('a backfill run again replaces each day it reads in full and keeps a day wh
     assert.equal(day(grown).tokens.output,4000);
   } finally {db.close();}
 }));
+
+test('a day saved before each model total was kept gets it exactly from a one-model session, and a lower bound otherwise',()=>withFolder(async folder=>{
+  const db=await openLedgerStore(folder);
+  try {
+    const exact=addDays(TODAY,-40),mixed=addDays(TODAY,-39);
+    const at=date=>Date.parse(`${date}T17:00:00Z`);
+    const haiku=(key,when)=>({key,at:when,model:'claude-haiku-4-5',values:[100,0,0,300],agent:null});
+    const sessions=[record('a',at(exact)),record('b',at(mixed)),record('c',at(mixed),{requests:[opus('c-r',at(mixed)),haiku('c-h',at(mixed))]})];
+    writeHistory(db,{...buildLedgerHistory({tools:[{source:claude,sessions,dates:[exact,mixed]}],joined:{shipped:new Map(),unread:new Set()},timeZone:TIME_ZONE,titles:true}),backfilled:['claude']});
+    // Strip the field, as a day written by an older collector has it.
+    for(const row of db.prepare('SELECT date,day FROM ledger_days').all()) {
+      const day=JSON.parse(row.day);
+      for(const model of [...day.models,...day.sessions.flatMap(session=>session.models)])delete model.totalTokens;
+      db.prepare('UPDATE ledger_days SET day=? WHERE date=?').run(JSON.stringify(day),row.date);
+    }
+    const days=cleanLedgerHistory(historyRow(db,{host:'Mac',now:NOW,timeZone:TIME_ZONE,titles:true}),{titles:true}).days;
+    const model=(date,name)=>days.find(day=>day.date===date).models.find(row=>row.model===name);
+    assert.equal(model(exact,'claude-opus-5-5').totalTokens,13500,'one model in the session: its tokens are that model\'s');
+    assert.equal(model(mixed,'claude-opus-5-5').totalTokens,null);
+    assert.equal(model(mixed,'claude-opus-5-5').totalTokensAtLeast,13500+2000,'one session exact, the other its output');
+    assert.equal(model(mixed,'claude-haiku-4-5').totalTokensAtLeast,300);
+  } finally {db.close();}
+}));
