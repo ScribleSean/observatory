@@ -6,12 +6,11 @@ import { buildTokens } from '../../../../lib/view-r2.mjs';
 import { Block, BarList, Columns, Tail, Empty, StateView, Strip, UNKNOWN, bucketWord, clock, dateIn, dayColumns, labelSteps, money, names, partBars, share, tokenAxis, tokens, type Cell } from './parts';
 import './more.css';
 
-export type TokenKinds = { cacheRead: number | null; cacheWrite: number | null; output: number | null; input: number | null };
-export type TokensData = { vm: TokensVM; kinds: TokenKinds; now: number };
+export type TokensData = { vm: TokensVM; now: number };
 
-const KINDS: [keyof TokenKinds, string][] = [['cacheRead', 'Cache read'], ['cacheWrite', 'Cache write'], ['output', 'Output'], ['input', 'Input']];
-
-export function TokensBody({ vm, kinds, now }: TokensData) {
+// The kinds come from the view model (lib/view-r2.mjs buildTokens), which leaves out computers that are off and
+// makes a kind Unknown when a day was not read, as the All tokens total does.
+export function TokensBody({ vm, now }: TokensData) {
   const frame = vm.frame as Frame, { period } = frame;
   const timeZone = frame.timeZone, today = dateIn(now, timeZone);
   const selected = frame.devices.filter(device => device.selected);
@@ -22,7 +21,7 @@ export function TokensBody({ vm, kinds, now }: TokensData) {
   const total = vm.total.value;
   const cells: Cell[] = [
     { label: 'All tokens', value: tokens(total), context: vm.total.atLeast ? vm.total.atLeast.text : `in ${period.label}${vm.total.sumLabel ? `, ${vm.total.sumLabel}` : ''}` },
-    ...KINDS.map(([key, label]) => ({ label, value: tokens(kinds[key]), context: kinds[key] === null ? 'a day was not read' : `${share(kinds[key], total)} of tokens` })),
+    ...vm.byKind.map(part => ({ label: part.label, value: tokens(part.value), context: part.value === null ? 'a day was not read' : `${share(part.value, total)} of tokens` })),
     { label: 'Spend per million tokens', mark: true, value: vm.spend.value === null || !total ? UNKNOWN : money(vm.spend.value / (total / 1e6)), context: 'API equivalent' },
   ];
   const devices = vm.total.breakdowns.device ?? [];
@@ -43,8 +42,14 @@ export function TokensBody({ vm, kinds, now }: TokensData) {
         <div className="bb"><BarList items={partBars(vm.spend.breakdowns.model)} format={money} accent limit={6} /></div>
       </Block>
       <Tail>
+      <Block title="Tokens by tool" sub="all token kinds">
+        <div className="bb"><BarList items={partBars(vm.total.breakdowns.tool)} format={tokens} limit={6} /></div>
+      </Block>
+      <Block title="Tokens by model" sub="all token kinds">
+        <div className="bb"><BarList items={partBars(vm.total.breakdowns.model)} format={tokens} limit={8} /></div>
+      </Block>
       <Block title="Tokens by kind">
-        <div className="bb"><BarList items={KINDS.map(([key, label]) => ({ key, label, value: kinds[key] }))} format={tokens} /></div>
+        <div className="bb"><BarList items={vm.byKind.map(part => ({ key: part.key, label: part.label, value: part.value }))} format={tokens} /></div>
       </Block>
       <Block title="Spend by repo">
         <div className="bb">{(vm.spend.breakdowns.repo ?? []).length ? <BarList items={partBars(vm.spend.breakdowns.repo)} format={money} accent limit={8} /> : <Empty title="No repositories" line="No session in this range ran in a repository." />}</div>
@@ -57,25 +62,6 @@ export function TokensBody({ vm, kinds, now }: TokensData) {
   );
 }
 
-type History = { host: string; days: { date: string; tool: string; status: string; tokens: Record<string, number | null> }[] }[];
-
-/** Token kinds over the scope from the ledger history: selected computers, shown sources, the period's dates. */
-export function tokenKinds(view: { ledgerHistory?: History }, scope: Scope, dates: string[]): TokenKinds {
-  const inPeriod = new Set(dates), sums: TokenKinds = { cacheRead: 0, cacheWrite: 0, output: 0, input: 0 };
-  for (const row of view.ledgerHistory ?? []) {
-    if (!scope.devices.includes(row.host as never)) continue;
-    for (const day of row.days) {
-      if (!inPeriod.has(day.date) || !scope.sources.includes(day.tool as never)) continue;
-      for (const [key] of KINDS) {
-        const value = day.status === 'ok' ? day.tokens[key] : null;
-        sums[key] = sums[key] === null || value === null || value === undefined ? null : sums[key]! + value;
-      }
-    }
-  }
-  return sums;
-}
-
-export function Tokens({ snapshot, scope, now }: { snapshot: { view: { ledgerHistory?: History } }; scope: Scope; now: number }) {
-  const vm = buildTokens(snapshot, scope, { now });
-  return <TokensBody vm={vm} kinds={tokenKinds(snapshot.view, scope, (vm.frame as Frame).period.dates)} now={now} />;
+export function Tokens({ snapshot, scope, now }: { snapshot: object; scope: Scope; now: number }) {
+  return <TokensBody vm={buildTokens(snapshot, scope, { now })} now={now} />;
 }

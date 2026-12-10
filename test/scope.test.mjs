@@ -186,3 +186,30 @@ test('weekly chart buckets are calendar weeks from Monday, and only a first week
   const months = chartBuckets(periodOf({ unit: 'year', anchor: '2026-11-18' }, NY));
   assert.deepEqual([months.length, months[1].key, months[1].dates.length, months.some(bucket => bucket.partial)], [12, '2026-02-01', 28, false]);
 });
+
+test('90 days is a rolling window ending on its anchor, stepped by 90 days, drawn in Monday weeks, and compared with the 90 days before', () => {
+  const ctx = { timeZone: 'UTC', now: Date.parse('2026-12-10T12:00:00Z'), firstDate: '2026-01-01' };
+  const period = periodOf({ unit: 'last90', anchor: '2026-12-10' }, ctx);
+  assert.equal(period.first, '2026-09-12');
+  assert.equal(period.last, '2026-12-10');
+  assert.equal(period.dates.length, 90);
+  assert.equal(period.current, true);
+  assert.equal(period.label, 'Sep 12 to Dec 10');
+  const back = stepRange({ unit: 'last90', anchor: '2026-12-10' }, -1, ctx);
+  assert.deepEqual(back, { unit: 'last90', anchor: '2026-09-11' });
+  assert.equal(periodOf(back, ctx).first, '2026-06-14');
+  assert.equal(stepRange({ unit: 'last90', anchor: '2026-12-10' }, 1, ctx), null, 'nothing after today');
+  assert.deepEqual(stepRange(back, 1, ctx), { unit: 'last90', anchor: '2026-12-10' });
+  assert.deepEqual(stepRange({ unit: 'last90', anchor: '2026-11-01' }, 1, ctx), { unit: 'last90', anchor: '2026-12-10' }, 'a step forward stops at today');
+  assert.equal(stepRange({ unit: 'last90', anchor: '2026-03-01' }, -1, ctx), null, 'nothing before the first record');
+  const buckets = chartBuckets(period);
+  assert.equal(buckets[0].partial, true, 'Sep 12 is a Saturday, so the first week is part of one');
+  assert.ok(buckets.slice(1).every(bucket => weekdayOf(bucket.key) === 1 && !bucket.partial));
+  assert.ok(buckets.at(-1).dates.includes('2026-12-10'));
+  const comparison = comparisonOf({ unit: 'last90', anchor: '2026-12-10' }, ctx);
+  assert.equal(comparison.period.first, '2026-06-14');
+  assert.equal(comparison.period.dates.length, 90);
+  assert.equal(comparison.label, 'vs the 90 days before');
+  assert.equal(comparisonOf({ unit: 'last90', anchor: '2026-12-10' }, { ...ctx, firstDate: '2026-08-01' }), null);
+});
+function weekdayOf(date) { return new Date(`${date}T12:00:00Z`).getUTCDay(); }

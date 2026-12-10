@@ -1,6 +1,6 @@
 import { UNKNOWN, periodNote, useR2, type RangeUnit, type ViewId } from './data';
 
-const RANGES: [RangeUnit, string][] = [['day', 'Day'], ['week', 'Week'], ['month', 'Month'], ['year', 'Year'], ['all', 'All']];
+const RANGES: [RangeUnit, string][] = [['day', 'Day'], ['week', 'Week'], ['month', 'Month'], ['last90', '90 days'], ['year', 'Year'], ['all', 'All']];
 // What each view does with the scope. Limits belong to the account, not to one computer. Settings ignore the scope.
 const USES: Partial<Record<ViewId, { devices: boolean; range: boolean; note: string }>> = {
   limits: { devices: false, range: true, note: 'Limits are account wide, so they are not split by device' },

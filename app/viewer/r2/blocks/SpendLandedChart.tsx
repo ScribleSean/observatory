@@ -13,11 +13,11 @@ export function bucketLabel(period: Period, bucket: Bucket): XLabel {
   return { key: bucket.key, label, brief, ...(period.unit === 'month' ? { n: Number(bucket.key.slice(8)) } : {}) };
 }
 /** A bucket's full name for its title: "Wed Nov 18", "Nov 2026", "Week of Oct 5", "Oct 2 to 4, part of a week". */
-export const bucketName = (period: Period, bucket: Bucket) => period.unit === 'year' || period.unit === 'all' ? bucketText(period.unit, bucket).full : dayLabel(bucket.key, true);
+export const bucketName = (period: Period, bucket: Bucket) => period.unit === 'year' || period.unit === 'all' || period.unit === 'last90' ? bucketText(period.unit, bucket).full : dayLabel(bucket.key, true);
 /** The range a click on a bucket opens. A day does not open further. */
-export const drillUnit = (unit: RangeUnit): RangeUnit | null => unit === 'week' || unit === 'month' ? 'day' : unit === 'year' ? 'month' : unit === 'all' ? 'week' : null;
+export const drillUnit = (unit: RangeUnit): RangeUnit | null => unit === 'week' || unit === 'month' ? 'day' : unit === 'year' ? 'month' : unit === 'all' || unit === 'last90' ? 'week' : null;
 /** The bucket word for a chart header: "per day", "per month" for a year, "per week" for all time. */
-export const bucketUnit = (unit: RangeUnit) => unit === 'year' ? 'month' : unit === 'all' ? 'week' : 'day';
+export const bucketUnit = (unit: RangeUnit) => unit === 'year' ? 'month' : unit === 'all' || unit === 'last90' ? 'week' : 'day';
 
 export function SpendLandedChart({ element }: ComponentRenderProps<Props>) {
   const { snapshot, scope, now, setScope } = useR2();

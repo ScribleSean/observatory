@@ -466,7 +466,7 @@ export function Columns({ columns, format, hint, className, axis, steps }: {
 
 export const numText = (num: Num | null | undefined) => num ? num.value === null ? UNKNOWN : num.text : UNKNOWN;
 
-type PeriodLike = { unit: 'day' | 'week' | 'month' | 'year' | 'all'; first: string; last: string; dates: string[] };
+type PeriodLike = { unit: 'day' | 'week' | 'month' | 'last90' | 'year' | 'all'; first: string; last: string; dates: string[] };
 
 /**
  * A bucket's short label under its column and its full name for the title. A part week says where it starts
@@ -474,7 +474,7 @@ type PeriodLike = { unit: 'day' | 'week' | 'month' | 'year' | 'all'; first: stri
  */
 export function bucketText(unit: PeriodLike['unit'], { key, dates, partial }: Bucket): { label: string; brief?: string; full: string } {
   if (unit === 'year') return { label: monthLabel(key), full: `${monthLabel(key)} ${key.slice(0, 4)}` };
-  if (unit === 'all') return partial
+  if (unit === 'all' || unit === 'last90') return partial
     ? { label: `${shortDate(dates[0])}+`, full: `${dateSpan(dates[0], dates.at(-1)!)}, part of a week` }
     : { label: shortDate(key), full: `Week of ${shortDate(key)}` };
   if (unit === 'month') return { label: String(Number(key.slice(8))), full: weekday(key, true) };
@@ -503,4 +503,4 @@ export function dayColumns(period: PeriodLike, values: Map<string, number | null
 }
 
 /** "per day", "per month" and so on, for a chart header. */
-export const bucketWord = (unit: PeriodLike['unit']) => ({ day: 'hour', week: 'day', month: 'day', year: 'month', all: 'week' })[unit];
+export const bucketWord = (unit: PeriodLike['unit']) => ({ day: 'hour', week: 'day', month: 'day', last90: 'week', year: 'month', all: 'week' })[unit];
