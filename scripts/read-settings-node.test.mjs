@@ -707,6 +707,7 @@ const compressFile=file=>{
   fs.unlinkSync(file);
   return `${file}.zst`;
 };
+/** @returns {string[]} */
 function compressedRollouts(logs) {
   const day=path.join(logs,'sessions','2026','10','30');
   fs.mkdirSync(day,{recursive:true});fs.mkdirSync(path.join(logs,'archived_sessions'),{recursive:true});
@@ -755,6 +756,44 @@ test('a newer compressed copy of a thread wins over a stale plain copy that is l
     compressFile(finished);
     assert.ok(fs.statSync(stale).size>fs.statSync(`${finished}.zst`).size);
     assert.equal(sum((await collectSettings(logs)).profiles),330);
+  });
+});
+
+test('old compressed rollouts are read for their first line only, so many of them fit a small read budget',{skip:!zstd&&'this Node has no zstd'},async()=>{
+  await inTemporary(async root=>{
+    const logs=path.join(root,'logs'),cache=privateFolder(path.join(root,'cache'));
+    const archive=path.join(logs,'archived_sessions');
+    fs.mkdirSync(archive,{recursive:true});fs.mkdirSync(path.join(logs,'sessions'));
+    const pad={timestamp:'2026-01-01T00:00:00Z',type:'event_msg',payload:{type:'token_count',info:{total_token_usage:{input_tokens:1,cached_input_tokens:0,output_tokens:0,reasoning_output_tokens:0,total_tokens:1}},note:'x'.repeat(20000)}};
+    const old=new Date('2026-01-02T00:00:00Z');
+    for(let index=0;index<40;index++) {
+      const file=path.join(archive,`rollout-2026-01-01T00-00-00-0199ffff-0000-7000-8000-${String(index).padStart(12,'0')}.jsonl`);
+      fs.writeFileSync(file,jsonl([{type:'session_meta',timestamp:'2026-01-01T00:00:00Z',payload:{id:`old-${index}`}},...Array(5).fill(pad)]));
+      fs.utimesSync(compressFile(file),old,old);
+    }
+    const stamp=now();
+    const recent=path.join(logs,'sessions','rollout-2026-12-01T00-00-00-0199ffff-0000-7000-8000-999999999999.jsonl');
+    fs.writeFileSync(recent,jsonl([{type:'session_meta',timestamp:stamp,payload:{id:'recent'}},{...usage(100),timestamp:stamp}]));
+    compressFile(recent);
+    const limits={maxTotalBytes:200000};
+    assert.ok(40*5*20000>limits.maxTotalBytes,'reading every old rollout whole would pass the limit');
+    const cold=await collectSettings(logs,{limits});
+    assert.equal(sum(cold.profiles),110);
+    assert.deepEqual(await collectSettings(logs,{limits,cacheDirectory:cache}),cold);
+    assert.deepEqual(await collectSettings(logs,{limits,cacheDirectory:cache}),cold,'a warm cache agrees');
+  });
+});
+
+test('a recent fork of an old compressed parent still leaves out the turns it copied',{skip:!zstd&&'this Node has no zstd'},async()=>{
+  await inTemporary(async root=>{
+    const logs=path.join(root,'logs');
+    const files=compressedRollouts(logs);
+    const plain=await collectSettings(logs);
+    for(const file of files)compressFile(file);
+    const old=new Date(Date.now()-30*86400000);
+    fs.utimesSync(`${files[0]}.zst`,old,old);
+    const result=await collectSettings(logs);
+    assert.deepEqual([result.profiles,result.tools],[plain.profiles,plain.tools]);
   });
 });
 

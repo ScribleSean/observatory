@@ -206,6 +206,10 @@ export class SettingsCache {
       this.pending=true;
       return [];
     }
+    // An old compressed rollout read for its first line only is neither cached nor taken from the cache,
+    // so a cold and a warm read agree.
+    if(compressed(file)&&!unpackedLines(this.unpacked,file).whole)
+      return unpackedLines(this.unpacked,file).lines.map(line=>safeLine(line)).filter(event=>event!==null);
     const row=this.db.prepare('SELECT signature, data FROM events WHERE key=?').get(key);
     if(row&&row.signature===signature) {
       const data=row.data;
