@@ -102,7 +102,10 @@ function sessionDay(source,session,part,{titles}) {
     models:[...models.values()].map(model=>({model:model.model,apiUsd:usd(model.usd),outputTokens:model.outputTokens,totalTokens:model.totalTokens}))
       .sort((a,b)=>byUsd(a,b) || b.outputTokens-a.outputTokens || a.model.localeCompare(b.model)),
     kinds:[...kinds.values()].map(group=>({kind:group.kind,apiUsd:usd(group.usd),subagents:group.subagents})).sort((a,b)=>byUsd(a,b) || a.kind.localeCompare(b.kind)),
-    ship:ships},units,subagents:part.started.length};
+    ship:ships},units,subagents:part.started.length,
+    // The priced part and the unpriced tokens, for a day that is Unknown only because a model has no price.
+    low:unknown?null:{usd:knownSum(requests.filter(request=>request.usd!==null).map(request=>request.usd)),
+      tokens:requests.filter(request=>request.usd===null).reduce((sum,request)=>sum+request.values.reduce((a,b)=>a+b,0),0)}};
 }
 
 // A day with nothing recorded is a known zero, not Unknown.
@@ -155,8 +158,12 @@ function dayRecord(tool,date,parts) {
   }
   const ships=sessions.flatMap(row=>row.ship);
   const shipUnknown=ships.some(ship=>ship.merges===null);
+  const apiUsd=round(sumOr(sessions.map(row=>row.apiUsd)));
+  // Unknown only because some models have no price: the priced part is a lower bound, next to the tokens left out.
+  const unpriced=apiUsd===null && parts.every(part=>part.low!==null)
+    ?{apiUsdAtLeast:round(parts.reduce((sum,part)=>sum+part.low.usd,0)),unpricedTokens:parts.reduce((sum,part)=>sum+part.low.tokens,0)}:{};
   return {date,tool,status:'ok',
-    apiUsd:round(sumOr(sessions.map(row=>row.apiUsd))),sessionCount:sessions.length,
+    apiUsd,...unpriced,sessionCount:sessions.length,
     subagents:parts.reduce((sum,part)=>sum+part.subagents,0),tokens,
     models:[...models.values()].map(model=>({model:model.model,apiUsd:round(sumOr(model.usd)),outputTokens:model.outputTokens,totalTokens:model.totalTokens}))
       .sort((a,b)=>byUsd(a,b) || b.outputTokens-a.outputTokens || a.model.localeCompare(b.model)),

@@ -323,3 +323,14 @@ test('each computer\'s state is decided once, and a computer that is Off stays O
   const late=combine([{host:'Mac',snapshot:ownSnapshot('Mac',now)},{host:'Windows',snapshot:ownSnapshot('Windows',now-5*3600000),error:'unreachable'}],{now});
   assert.equal(late.devices[1].state,'late','unreachable but on still shows the time of its last reading');
 });
+
+test('an estimate keeps its lower bound and unpriced tokens, checked like its other numbers',()=>{
+  const mac=ownSnapshot('Mac',now);
+  const estimate={usd:null,usdAtLeast:4.5,unpricedTokens:1200,coveredTokens:3000,excluded:1,checked:'2026-12-10'};
+  mac.tokens[0].days[0].apiEstimate=estimate;
+  assert.deepEqual(ownRows(mac,'Mac').tokens[0].days[0].apiEstimate,estimate);
+  mac.tokens[0].days[0].apiEstimate={...estimate,unpricedTokens:null};
+  assert.equal(ownRows(mac,'Mac').tokens[0].days[0].apiEstimate.unpricedTokens,null,'an unknown count stays Unknown');
+  mac.tokens[0].days[0].apiEstimate={...estimate,usdAtLeast:-1};
+  assert.throws(()=>ownRows(mac,'Mac'),/invalid snapshot/);
+});

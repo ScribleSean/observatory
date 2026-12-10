@@ -64,6 +64,59 @@ test('an unpriced model is Unknown in the agent rows and the model breakdown, ne
   assert.deepEqual(result.spend.breakdowns.model.find(part => part.label === 'Sonnet'), { key: 'Sonnet', label: 'Sonnet', value: null, text: 'Unknown', share: null, atLeast: null });
 });
 
+// A day whose spend is Unknown only because a model has no price: the priced part and the unpriced tokens.
+const unpricedDay = (date, low, tokensLeft, extra = {}) => day(date, null, [model('claude-opus-5-5', low), model('claude-sonnet-5-5', null)],
+  { apiUsdAtLeast: low, ...(tokensLeft === undefined ? {} : { unpricedTokens: tokensLeft }), ...extra });
+
+test('spend that is Unknown only because a model has no price offers the priced part and the unpriced tokens', () => {
+  const num = spend(world([unpricedDay('2026-11-18', 5, 1200000)]), 'day');
+  assert.equal(num.value, null);
+  assert.equal(num.text, 'Unknown');
+  assert.deepEqual(num.atLeast, { value: 5, text: 'at least $5.00, 1.2M tokens on unpriced models' });
+});
+
+test('an unread day and an unpriced model share one lower bound', () => {
+  const unread = day('2026-11-17', null, [], { status: 'unavailable', tokens: { input: null, output: null, cacheRead: null, cacheWrite: null } });
+  const num = spend(world(priced({ '2026-11-17': unread, '2026-11-18': unpricedDay('2026-11-18', 5, 1200000) })), 'week');
+  assert.equal(num.value, null);
+  assert.deepEqual(num.atLeast, { value: 7, text: 'at least $7.00, 1 day not read on Studio, 1.2M tokens on unpriced models' });
+});
+
+test('an unpriced token count that is not known reads Unknown, never 0', () => {
+  const num = spend(world(priced({ '2026-11-17': unpricedDay('2026-11-17', 5, 40), '2026-11-18': unpricedDay('2026-11-18', 3, null) })), 'week');
+  assert.deepEqual(num.atLeast, { value: 10, text: 'at least $10, Unknown tokens on unpriced models' });
+  const missing = spend(world([unpricedDay('2026-11-18', 3)]), 'day');
+  assert.equal(missing.atLeast.text, 'at least $3.00, Unknown tokens on unpriced models');
+});
+
+test('with nothing priced the text names the unpriced tokens and no dollar figure', () => {
+  const num = spend(world([unpricedDay('2026-11-18', 0, 40)]), 'day');
+  assert.equal(num.value, null);
+  assert.deepEqual(num.atLeast, { value: 0, text: '40 tokens on unpriced models' });
+});
+
+test('a day Unknown for another reason leaves no lower bound, even next to an unpriced one', () => {
+  const unreadable = day('2026-11-17', null, [model('claude-opus-5-5', null)]);
+  const num = spend(world(priced({ '2026-11-17': unreadable, '2026-11-18': unpricedDay('2026-11-18', 5, 40) })), 'week');
+  assert.equal(num.value, null);
+  assert.equal(num.atLeast, null);
+});
+
+test('across computers the bound adds each computer\'s part and the sum stays not deduplicated', () => {
+  const snapshot = world(priced({ '2026-11-18': unpricedDay('2026-11-18', 5, 1000) }));
+  const other = structuredClone(snapshot.view.ledgerHistory[0]);
+  other.host = 'Windows';
+  other.days = priced({ '2026-11-17': unpricedDay('2026-11-17', 1, 500) });
+  snapshot.view.ledgerHistory = [...snapshot.view.ledgerHistory.filter(row => row.host !== 'Windows'), other];
+  const both = { ...scope('week'), devices: ['Mac', 'Windows'] };
+  const num = v.metric(snapshot, 'spend', both, { now: NOW });
+  assert.equal(num.value, null);
+  assert.equal(num.sumLabel, 'not deduplicated');
+  assert.deepEqual(num.atLeast, { value: 14, text: 'at least $14, 1.5K tokens on unpriced models' });
+  other.days[0] = day('2026-11-16', null, [model('claude-opus-5-5', null)]);
+  assert.equal(v.metric(snapshot, 'spend', both, { now: NOW }).atLeast, null, 'a computer whose day has no bound leaves the sum with none');
+});
+
 // A reading another computer made, checked `ageMs` before NOW. No validUntil, so only the age decides.
 function peerLimit(ageMs, extra = {}) {
   const snapshot = sampleR2Combined(NOW);
