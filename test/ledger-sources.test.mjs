@@ -177,6 +177,30 @@ test('the parse cache keeps a file another collection read while the file still 
   });
 });
 
+test('the parse cache forgets a file no collection has used for a month, without checking that it exists',async()=>{
+  await withFolder(async folder=>{
+    const {parseCache}=await import('../scripts/sources/parse-cache.mjs');
+    const day=24*60*60*1000,start=Date.parse('2026-12-01T00:00:00Z');
+    const a=path.join(folder,'a.jsonl'),b=path.join(folder,'b.jsonl');
+    await writeFile(a,'{}\n');await writeFile(b,'{}\n');
+    const first=parseCache(null,'v1',{now:start});
+    first.store(a,{size:3,mtimeMs:5,offset:3,state:{n:1}});
+    first.store(b,{size:3,mtimeMs:5,offset:3,state:{n:2}});
+    // A collection two weeks later uses only b. Both stay, since a was used recently and still exists.
+    const second=parseCache(first.toJSON(),'v1',{now:start+14*day});
+    second.lookup(b,{size:3,mtimeMs:5});
+    assert.deepEqual(Object.keys(second.toJSON().files),[a,b]);
+    // Past a month without use, a falls away although it still exists, and b stays.
+    const third=parseCache(second.toJSON(),'v1',{now:start+35*day});
+    const saved=third.toJSON();
+    assert.deepEqual(Object.keys(saved.files),[b]);
+    // A cache saved before entries were dated keeps them for a month from now.
+    const legacy=parseCache({version:'v1',files:{[a]:{size:3,mtimeMs:5,offset:3,state:{n:1}}}},'v1',{now:start});
+    assert.deepEqual(Object.keys(legacy.toJSON().files),[a]);
+    assert.deepEqual(Object.keys(parseCache(legacy.toJSON(),'v1',{now:start+31*day}).toJSON().files),[]);
+  });
+});
+
 test('a line still being written is left for the next read',async()=>{
   await withFolder(async folder=>{
     const file=path.join(folder,'log.jsonl');
