@@ -510,3 +510,23 @@ test('two equal copies of a request keep the 1-hour writes and fast tier either 
   assert.equal(kept.length,1);
   assert.deepEqual([kept[0].cacheWrite1h,kept[0].speed],[1_000_000,'fast']);
 });
+
+test('Codex: a running total logged just before the first ledger record of its turn is not counted again, and turn_context can set the tier',async()=>{
+  await withFolder(async home=>{
+    const id='77777777-7777-4777-8777-777777777777';
+    const usage=([input,cached,output])=>({input_tokens:input,cached_input_tokens:cached,cache_write_input_tokens:0,output_tokens:output,reasoning_output_tokens:0,total_tokens:input+output});
+    await writeCodex(home,id,[
+      {type:'session_meta',timestamp:iso(T),payload:{id,cwd:home,source:'cli'}},
+      {type:'turn_context',timestamp:iso(T),payload:{turn_id:'t1',model:'gpt-6-sol',cwd:home}},
+      codexToken(T+MIN,[1000,800,50],[1000,800,50]),
+      {type:'turn_context',timestamp:iso(T+2*MIN),payload:{turn_id:'t2',model:'gpt-6-sol',cwd:home,service_tier:'priority'}},
+      // The snapshot of t2's request is written a moment before its record.
+      codexToken(T+3*MIN-1,[1500,1100,80],[500,300,30]),
+      {type:'token_usage_record',timestamp:iso(T+3*MIN),payload:{thread_id:id,turn_id:'t2',response_id:'resp-1',usage:usage([500,300,30])}},
+    ]);
+    const tool=(await read(home)).tools.find(each=>each.source.id==='codex');
+    const requests=tool.sessions.flatMap(session=>session.requests);
+    assert.deepEqual(requests.map(request=>request.values).sort(byJson),[[200,800,0,50],[200,300,0,30]].sort(byJson),'t1 by its running total, t2 once by its record');
+    assert.equal(requests.find(request=>request.values[1]===300).speed,'fast');
+  });
+});

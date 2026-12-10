@@ -14,8 +14,8 @@ const KEEP=['"session_meta"','"turn_context"','"event_msg"','"token_usage_record
 // The service tiers that bill at the fast rate.
 const FAST_TIERS=new Set(['priority','fast']);
 
-// 3: the request ledger (token_usage_record) and the service tier.
-export const STATE_VERSION=3;
+// 3: the request ledger (token_usage_record) and the service tier. 4: each turn's id.
+export const STATE_VERSION=4;
 // The ledger history reads every rollout again once when this changes (scripts/ledger-store.mjs historyPlan).
 // Bump it when the reader comes to see tokens it missed before, so days older than the rebuild window are
 // corrected. 2: compressed .jsonl.zst rollouts.
@@ -23,7 +23,7 @@ export const BACKFILL_VERSION=2;
 
 function newState(id) {
   return {id,parent:null,kind:null,cwd:null,model:'unknown',first:null,last:null,started:false,copiedFrom:null,prior:null,
-    invalid:false,turns:[],totals:[],ledger:[],tier:null,stop:null,lastRole:null,...retryState(),writes:{},branches:[],typed:[],origin:null,task:null,prompted:false};
+    invalid:false,turns:[],totals:[],ledger:[],tier:null,turn:null,stop:null,lastRole:null,...retryState(),writes:{},branches:[],typed:[],origin:null,task:null,prompted:false};
 }
 
 const json=text=>{try {return JSON.parse(text);} catch {return null;}};
@@ -91,6 +91,8 @@ export function codexEvent(state,event,{resolve,home}) {
   state.last=state.last===null?at:Math.max(state.last,at);
   if(event.type==='turn_context') {
     state.model=modelName(payload.model);
+    if(typeof payload.turn_id==='string')state.turn=payload.turn_id;
+    if(Object.hasOwn(payload,'service_tier'))state.tier=typeof payload.service_tier==='string' && FAST_TIERS.has(payload.service_tier)?'fast':null;
     if(typeof payload.cwd==='string')state.cwd=payload.cwd;
     return;
   }
@@ -102,7 +104,7 @@ export function codexEvent(state,event,{resolve,home}) {
     const values=codexTurn(payload.usage);
     if(values==='invalid') {state.invalid=true;return;}
     if(values==='empty')return;
-    state.ledger.push([at,state.model,...values,`r:${payload.response_id}`,state.tier]);
+    state.ledger.push([at,state.model,...values,`r:${payload.response_id}`,state.tier,typeof payload.turn_id==='string'?payload.turn_id:null]);
     return;
   }
   if(event.type==='event_msg') {
@@ -130,7 +132,7 @@ export function codexEvent(state,event,{resolve,home}) {
     const values=codexTurn(last);
     if(values==='invalid') {state.invalid=true;return;}
     if(values==='empty')return;
-    state.turns.push([at,state.model,...values,running,state.tier]);
+    state.turns.push([at,state.model,...values,running,state.tier,state.turn]);
     return;
   }
   if(event.type!=='response_item')return;
@@ -217,8 +219,10 @@ export async function readCodexSessions(folder,{since,cache,home,platform=proces
 export function codexTurns(state) {
   const ledger=state.ledger ?? [];
   if(!ledger.length)return state.turns;
-  const start=ledger.reduce((first,turn)=>Math.min(first,turn[0]),Infinity);
-  return [...state.turns.filter(turn=>turn[0]<start),...ledger];
+  const first=ledger.reduce((earliest,turn)=>turn[0]<earliest[0]?turn:earliest);
+  // A running total from the turn of the first record is that record's request, even when it was logged first.
+  const turn=first[8] ?? null;
+  return [...state.turns.filter(each=>each[0]<first[0] && (turn===null || each[8]!==turn)),...ledger];
 }
 
 function toRecord({id,main,parts,unknown},names,resolve,kept) {
