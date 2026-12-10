@@ -13,7 +13,9 @@ export function claudeRequest(event) {
   const usage=event.message.usage;
   const at=Date.parse(event.timestamp);
   if(!Number.isFinite(at))return 'invalid';
-  const values=['input_tokens','cache_read_input_tokens','cache_creation_input_tokens','output_tokens'].map(key=>count(usage[key]));
+  // A request with no prompt caching may leave out the two cache counts: absent is 0, unreadable is not.
+  const values=['input_tokens','cache_read_input_tokens','cache_creation_input_tokens','output_tokens']
+    .map(key=>usage[key]===undefined && key.startsWith('cache_')?0:count(usage[key]));
   // The time is still given, so a caller can ignore a bad line outside the days it reads.
   if(values.includes(null))return {invalid:true,at};
   if(typeof event.message.id!=='string' || !event.message.id || values.every(value=>value===0))return 'empty';

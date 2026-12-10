@@ -253,11 +253,12 @@ test('a subagent file belongs to the session folder it sits in, whatever id its 
   assert.equal(sessions[0].subagentTokens,300);
 }));
 
-test('a usage line from today missing a counted field makes the day Unknown',async()=>withFolder(async folder=>{
+test('a usage line from today with an unreadable counted field makes the day Unknown',async()=>withFolder(async folder=>{
   const project=path.join(folder,'.claude','projects','p');
   await mkdir(project,{recursive:true});
   const line=assistant({id:'m1',request:'r',at:'2026-10-21T13:00:00Z',sessionId:'s',cwd:repo,side:false,tokens:usage(10,10)});
-  delete line.message.usage.cache_creation_input_tokens;
+  // A missing cache count reads as 0 (a request with no prompt caching), but one that is there and not a count is unreadable.
+  line.message.usage.cache_creation_input_tokens='many';
   await writeFile(path.join(project,'a.jsonl'),lines([line]));
   assert.equal((await collectProjectTokens({claudeFolder:path.join(folder,'.claude'),now,timeZone,home})).providers.claude.status,'unavailable');
 }));

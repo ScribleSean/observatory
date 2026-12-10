@@ -411,7 +411,8 @@ function observe(event) {
   if (!isDict(message) || get(message, 'role') !== 'assistant') throw new Unavailable();
   const usage = get(message, 'usage');
   if (!isDict(usage)) throw new Unavailable();
-  const values = FIELDS.map((field) => number(get(usage, field)));
+  // A request with no prompt caching may leave out the two cache counts: absent is 0, unreadable is not.
+  const values = FIELDS.map((field) => (field.startsWith('cache_') && get(usage, field) === undefined ? 0 : number(get(usage, field))));
   const id = get(message, 'id');
   const requestId = get(event, 'requestId');
   const instant = timestamp(get(event, 'timestamp'));

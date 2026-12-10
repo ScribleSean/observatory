@@ -199,7 +199,7 @@ test('client error recognition does not excuse uncertain usage or malformed enve
         value.message.usage.output_tokens = false;
       },
       (value) => {
-        delete value.message.usage.cache_read_input_tokens;
+        value.message.usage.cache_read_input_tokens = 'many';
       },
       (value) => {
         delete value.message.id;
@@ -508,3 +508,13 @@ test('a history over one run\'s limits warms the cache over several runs, then m
       await log(root, 'huge.jsonl', pad.repeat(20));
       for (let run = 0; run < 3; run++) assert.equal((await read(root, { cacheDirectory: cache, limits })).status, 'unavailable');
     })));
+test('a request with no prompt caching may leave out both cache counts, and they read as 0', async () =>
+  fixture(async (root) => {
+    await log(root, 'one.jsonl', event('m1', 'r1', { input_tokens: 500, output_tokens: 120 }) + event('m2', 'r2', usage(1, 2, 3, 4)));
+    const data = await read(root);
+    assert.equal(data.status, 'ok');
+    assert.equal(data.days[0].totalTokens, 500 + 120 + 10);
+    // A cache count that is there but unreadable still withholds the day.
+    await log(root, 'two.jsonl', event('m3', 'r3', { input_tokens: 5, cache_read_input_tokens: -1, output_tokens: 1 }));
+    assert.equal((await read(root)).status, 'unavailable');
+  }));

@@ -341,3 +341,14 @@ test('a backfill read has a higher file cap than the usual window, so a long Cod
   await readLedgerSources({config,home:'/fictional',cache:memoryCache(),saveCache:false,since:Date.parse('2026-11-01T00:00:00Z'),sources:[stub]});
   assert.deepEqual(asked,[200000,20000]);
 });
+
+test('Claude: a request with no prompt caching may leave out its cache counts, and they read as 0, not Unknown',async()=>{
+  await withFolder(async home=>{
+    const plain=claudeAssistant({id:'m1',at:T,cwd:home,usage:[500,0,0,120]});
+    delete plain.message.usage.cache_read_input_tokens;delete plain.message.usage.cache_creation_input_tokens;
+    await writeClaude(home,'-code-plain','s1',[claudePrompt({at:T,cwd:home}),plain]);
+    const [session]=claudeOf(await read(home)).sessions;
+    assert.equal(session.unknownTokens,false);
+    assert.deepEqual(session.requests.find(request=>request.key==='m1').values,[500,0,0,120]);
+  });
+});
