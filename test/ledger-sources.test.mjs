@@ -403,7 +403,7 @@ test('a compressed transcript larger than the cap makes its tool Unknown, not sm
   });
 });
 
-test('Codex: the request ledger wins over running totals from where it starts, counts compaction spend, and a fork copy counts once',async()=>{
+test('Codex: the request ledger wins over running totals from where it starts, counts compaction spend, keeps the tier through other settings, and a fork copy counts once',async()=>{
   await withFolder(async home=>{
     const parent='55555555-5555-4555-8555-555555555555',child='66666666-6666-4666-8666-666666666666';
     const usage=([input,cached,output])=>({input_tokens:input,cached_input_tokens:cached,cache_write_input_tokens:0,output_tokens:output,reasoning_output_tokens:0,total_tokens:input+output});
@@ -418,6 +418,8 @@ test('Codex: the request ledger wins over running totals from where it starts, c
       // From here the ledger has every request. Its token_count snapshots are not counted again.
       record(T+3*MIN,'resp-1',[500,300,30]),
       codexToken(T+3*MIN,[1500,1100,80],[500,300,30]),
+      // A settings change that does not name a tier leaves the tier as it was.
+      {type:'event_msg',timestamp:iso(T+3*MIN+1000),payload:{type:'thread_settings_applied',thread_id:parent,thread_settings:{model:'gpt-6-sol',reasoning_effort:'high'}}},
       // A compaction request the running totals never show.
       record(T+4*MIN,'resp-2',[4000,0,200]),
     ]);

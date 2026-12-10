@@ -15,10 +15,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest, ubuntu-latest]
-        node: ['22.13.0', '24']
+        node: ['22.15.0', '24']
         exclude:
           - os: windows-latest
-            node: '22.13.0'
+            node: '22.15.0'
         include:
           # Older Node on Windows misreports file identity; setup refuses it.
           - os: windows-latest

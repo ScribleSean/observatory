@@ -300,7 +300,7 @@ test('a collection that fills a gap older than the transcripts kept marks the da
 }));
 
 test('a backfill with more requests than a call can take as arguments still finds its first date',()=>{
-  // Spreading this many times into Math.min overflows the stack (a real machine had 135,536 requests).
+  // Spreading this many times into Math.min overflows the stack.
   const many=200000,start=NOW-20*DAY;
   const requests=Array.from({length:many},(_,index)=>({...opus(`r${index}`,start+index*1000)}));
   const sessions=[{...record('big',start),requests}];

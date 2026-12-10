@@ -103,8 +103,11 @@ export function codexEvent(state,event,{resolve,home}) {
   }
   if(event.type==='event_msg') {
     if(payload.type==='thread_settings_applied' && object(payload.thread_settings)) {
-      const tier=payload.thread_settings.service_tier;
-      state.tier=typeof tier==='string' && FAST_TIERS.has(tier)?'fast':null;
+      // A change that does not name a tier (an effort change, say) keeps the tier as it was.
+      if(Object.hasOwn(payload.thread_settings,'service_tier')) {
+        const tier=payload.thread_settings.service_tier;
+        state.tier=typeof tier==='string' && FAST_TIERS.has(tier)?'fast':null;
+      }
       return;
     }
     if(payload.type==='task_started') {state.stop=null;state.lastRole='assistant';}
@@ -219,7 +222,8 @@ function toRecord({id,main,parts,unknown},names,resolve,kept) {
   for(const state of parts) {
     const agent=state.parent?state.id:null;
     if(agent)agents.push({key:agent,kind:state.kind ?? 'other'});
-    // A ledger request's key is its response id alone, so a fork's copy of it counts once (scripts/ledger.mjs priced).
+    // A ledger request's key is its response id alone, so if a fork ever repeats a parent's request it counts
+    // once (scripts/ledger.mjs priced).
     kept.get(state).forEach(([at,model,input,cacheRead,cacheWrite,output,running,speed=null],index)=>requests.push({
       key:running.startsWith('r:')?`codex:${running}`:`${state.id}:${index}:${running}`,at,model,values:[input,cacheRead,cacheWrite,output],agent,speed}));
     for(const [repo,seconds] of Object.entries(state.writes))for(const second of seconds)writes.push({repo,at:second*1000});
