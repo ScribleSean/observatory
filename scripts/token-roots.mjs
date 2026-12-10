@@ -71,7 +71,9 @@ export async function wslRoots({distributions,share=name=>`\\\\wsl.localhost\\${
   return roots;
 }
 
-async function folders(roots,field) {
+// The roots whose `field` folder can be read. Throws when one exists but cannot be read, so a tool is Unknown
+// rather than smaller. Shared with the ledger (scripts/sources/index.mjs).
+export async function readableRoots(roots,field) {
   const found=[],seen=new Set();
   for(const root of roots) {
     if(root.unreadable || !root[field])throw new Unreadable();
@@ -163,7 +165,7 @@ export function mergeProjects(results) {
 
 export async function readClaudeRoots(roots,{cacheFor=async()=>null,read=collectClaudeUsage}={}) {
   let found;
-  try {found=await folders(roots,'claudeFolder');}
+  try {found=await readableRoots(roots,'claudeFolder');}
   catch {return {provider:'claude-code',status:'unavailable'};}
   const cacheOf=async root=>{try {return await cacheFor(root);} catch {return null;}};
   const result=mergeClaude(await Promise.all(found.map(async root=>read(root.claudeFolder,{cacheDirectory:await cacheOf(root)}))));
@@ -171,7 +173,7 @@ export async function readClaudeRoots(roots,{cacheFor=async()=>null,read=collect
 }
 
 export async function readCodexRoots(roots,{cacheFor,read=collectSettings}) {
-  const found=await folders(roots,'codexFolder');
+  const found=await readableRoots(roots,'codexFolder');
   const results=[];
   for(const root of found)results.push(await read(root.codexFolder,{cacheDirectory:await cacheFor(root)}));
   return {...mergeCodex(results),roots:labelsOf(found)};

@@ -123,7 +123,8 @@ export function defaultReaders(config) {
     // backfill or gap (`since` by tool) into the same cache, inside what is left of the same time budget.
     ledger:async(now,{since=null,cache=null}={})=>{
       readDeadline??=Date.now()+LEDGER_READ_MS;
-      return readLedgerSources({config,home:homedir(),saveCache:false,cache,
+      const tokenRootList=await roots();
+      return readLedgerSources({config,home:homedir(),roots:tokenRootList.length>1?tokenRootList:null,saveCache:false,cache,
         cacheFile:cache?null:path.join(await privateFolder(config.dataFolder,'private-ledger'),'parse-cache.json'),
         since:since ?? now.getTime()-2*WEEK_MS-86400000,deadline:readDeadline});
     },
