@@ -1,16 +1,19 @@
 // Tokens: follows the device chips and the range. A sum across computers is labeled "not deduplicated" and
 // shown next to its per-device parts. Unknown is never drawn as 0.
 import type { Frame, TokensVM } from '../../../../lib/view-r2.mjs';
-import type { Scope } from '../../../../lib/scope.mjs';
+import type { Scope, Range } from '../../../../lib/scope.mjs';
+import { useContext } from 'react';
+import { R2Context } from '../data';
 import { buildTokens } from '../../../../lib/view-r2.mjs';
-import { Block, BarList, Columns, Tail, Empty, StateView, Strip, UNKNOWN, bucketWord, clock, dateIn, dayColumns, labelSteps, money, names, partBars, share, tokenAxis, tokens, type Cell } from './parts';
+import { Block, BarList, Columns, Tail, Empty, StateView, Strip, UNKNOWN, bucketWord, clock, dateIn, dayColumns, drillUnit, labelSteps, money, names, partBars, share, tokenAxis, tokens, type Cell } from './parts';
 import './more.css';
 
-export type TokensData = { vm: TokensVM; now: number };
+/** `open` moves the range, so a click on a bar opens the range under it. Without it a bar only shows its numbers. */
+export type TokensData = { vm: TokensVM; now: number; open?: (range: Range) => void };
 
 // The kinds come from the view model (lib/view-r2.mjs buildTokens), which leaves out computers that are off and
 // makes a kind Unknown when a day was not read, as the All tokens total does.
-export function TokensBody({ vm, now }: TokensData) {
+export function TokensBody({ vm, now, open }: TokensData) {
   const frame = vm.frame as Frame, { period } = frame;
   const timeZone = frame.timeZone, today = dateIn(now, timeZone);
   const selected = frame.devices.filter(device => device.selected);
@@ -37,7 +40,8 @@ export function TokensBody({ vm, now }: TokensData) {
       <Block span={8} title="Tokens over time" sub={`per ${bucketWord(period.unit)}, all token kinds`}>
         {period.unit === 'day'
           ? <Empty title="Kept per day" line="Tokens are recorded per day, so one day has no hourly chart. Pick Week or Month to see the days." />
-          : <Columns columns={columns} format={tokens} axis={tokenAxis} steps={labelSteps(period.unit)} hint="Hover a bar for its numbers" />}
+          : <Columns columns={columns} format={tokens} axis={tokenAxis} steps={labelSteps(period.unit)} 
+              drill={drillUnit(period.unit)} onOpen={open && (key => open({ unit: drillUnit(period.unit)!, anchor: key }))} />}
       </Block>
       <Block title="Spend by model" sub="API equivalent">
         <div className="bb"><BarList items={partBars(vm.spend.breakdowns.model)} format={money} accent limit={6} /></div>
@@ -64,5 +68,6 @@ export function TokensBody({ vm, now }: TokensData) {
 }
 
 export function Tokens({ snapshot, scope, now }: { snapshot: object; scope: Scope; now: number }) {
-  return <TokensBody vm={buildTokens(snapshot, scope, { now })} now={now} />;
+  const ui = useContext(R2Context);
+  return <TokensBody vm={buildTokens(snapshot, scope, { now })} now={now} open={ui ? range => ui.setScope({ ...scope, range }) : undefined} />;
 }

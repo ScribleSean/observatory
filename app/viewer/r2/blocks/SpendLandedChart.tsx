@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BarChart, bucketText, countAxis, labelSteps, moneyAxis, type PlotColumn, type Segment, type XLabel } from '../views/parts';
+import { BarChart, Either, barHint, bucketText, countAxis, drillUnit, labelSteps, moneyAxis, type PlotColumn, type Segment, type XLabel } from '../views/parts';
 import type { ComponentRenderProps } from '@json-render/react';
 import { HOST_TINTS, UNKNOWN, buildOverview, chartBuckets, count, dayLabel, patchScope, useR2, type DayPoint, type Period, type RangeUnit } from '../data';
 import type { Bucket } from '../../../../lib/scope.mjs';
@@ -14,8 +14,6 @@ export function bucketLabel(period: Period, bucket: Bucket): XLabel {
 }
 /** A bucket's full name for its title: "Wed Nov 18", "Nov 2026", "Week of Oct 5", "Oct 2 to 4, part of a week". */
 export const bucketName = (period: Period, bucket: Bucket) => period.unit === 'year' || period.unit === 'all' || period.unit === 'last90' ? bucketText(period.unit, bucket).full : dayLabel(bucket.key, true);
-/** The range a click on a bucket opens. A day does not open further. */
-export const drillUnit = (unit: RangeUnit): RangeUnit | null => unit === 'week' || unit === 'month' ? 'day' : unit === 'year' ? 'month' : unit === 'all' || unit === 'last90' ? 'week' : null;
 /** The bucket word for a chart header: "per day", "per month" for a year, "per week" for all time. */
 export const bucketUnit = (unit: RangeUnit) => unit === 'year' ? 'month' : unit === 'all' || unit === 'last90' ? 'week' : 'day';
 
@@ -40,7 +38,6 @@ export function SpendLandedChart({ element }: ComponentRenderProps<Props>) {
   const tip = (point: DayPoint) => point.spend.value === null
     ? `${name(point.date)}: ${UNKNOWN}, a computer could not be read`
     : `${name(point.date)}: ${point.spend.text} spent, ${count(point.onMain.value)} of ${count(point.onMain.of)} commits on main`;
-  const hint = !chart.length ? '' : drill ? `Click a bar to open that ${drill}` : 'Hover a bar for its numbers';
   const open = (date: string) => { if (drill && points.has(date)) setScope({ ...scope, range: { unit: drill, anchor: date } }); };
   const shown = hover && points.get(hover);
   const labels = buckets.map(bucket => ({ ...bucketLabel(period, bucket), now: today !== null && bucket.dates.includes(today) }));
@@ -68,7 +65,9 @@ export function SpendLandedChart({ element }: ComponentRenderProps<Props>) {
       <div className="bh"><h3>Spend and what landed</h3><span className="fa">per {bucketUnit(period.unit)}</span></div>
       {chart.length === 0 ? <div className="empty"><b>No spend</b>Nothing was recorded in {period.label}.</div> : (
         <BarChart labels={labels} steps={labelSteps(period.unit)}
-          read={<span style={shown ? { color: 'var(--text)' } : undefined}>{shown ? tip(shown) : hint}</span>}
+          read={shown
+            ? <span style={{ color: 'var(--text)' }}><Either mouse={tip(shown)} touch={drill ? `${tip(shown)}. Tap again to open this ${drill}.` : tip(shown)} /></span>
+            : <Either {...barHint(drill, 'numbers')} />}
           bands={[
             { key: 'spend', caption: 'Spend', legend: spendKey, axis: moneyAxis, max: mostSpend, columns: dates.map(date => columnOf(date, spendSegments, spendLabel)) },
             { key: 'commits', caption: 'Commits', axis: { ...countAxis, few: true }, max: mostCommits, unknownLabel: false, columns: dates.map(date => columnOf(date, commitSegments)),

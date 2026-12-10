@@ -221,6 +221,9 @@ button.kpi:hover{background:var(--hover)}
 .lg i{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:5px;vertical-align:1px}
 .lg i.unkkey{background:none;border:1px dashed var(--faint)}
 .read{display:flex;justify-content:space-between;align-items:baseline;gap:var(--sp-1) var(--sp-3);flex-wrap:wrap;font-size:var(--fs-small);color:var(--faint);margin-top:var(--sp-2);min-height:1lh;text-wrap:pretty}
+/* A line with a touch form shows it on a device that cannot hover (parts.tsx Either). */
+.read .touch{display:none}
+@media (hover:none){.read .mouse{display:none}.read .touch{display:inline}}
 
 .lim{padding:var(--sp-3) var(--pad);border-top:1px solid var(--line-soft)}
 .bh+.lim{border-top:0;padding-top:var(--sp-2)}

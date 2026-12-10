@@ -25,7 +25,7 @@ const { TokensBody } = await load('/app/viewer/r2/views/Tokens.tsx');
 const { ScreenTimeBody } = await load('/app/viewer/r2/views/ScreenTime.tsx');
 const { DriftBody, setupRows } = await load('/app/viewer/r2/views/Drift.tsx');
 const { SettingsBody, firstLedgerDate, COLLECT_EVERY_MINUTES } = await load('/app/viewer/r2/views/Settings.tsx');
-const { dayColumns, Columns, PLOT } = await load('/app/viewer/r2/views/parts.tsx');
+const { dayColumns, Columns, PLOT, barHint, tapAction, drillUnit } = await load('/app/viewer/r2/views/parts.tsx');
 
 const NOW = Date.parse('2026-11-18T15:00:00Z'), HOUR = 3600000;
 const combined = sampleR2Combined(NOW);
@@ -190,6 +190,39 @@ test('Tokens compares All tokens with the period before, and leaves out a tool l
   assert.ok(markup.includes('+12% vs the 90 days before'), 'the lead number carries its comparison');
   assert.ok(!markup.includes('Tokens by tool'), 'one tool is not a list');
   assert.ok(markup.includes('Tokens by model'));
+});
+
+test('a bar opens the range under it in Tokens, as on the Overview, and the hint has a touch form', () => {
+  const opened = [];
+  const at = unit => html(createElement(TokensBody, { vm: tokensVM(unit), now: NOW, open: range => opened.push(range) }));
+  const ninety = clean(at('last90'), 'Tokens 90 days');
+  assert.ok(ninety.includes('Open this week.'), 'a weekly bar is a button that opens its week');
+  assert.ok(ninety.includes('Click a bar to open that week') && ninety.includes('Tap a bar for its numbers, tap again to open that week'));
+  assert.ok(at('year').includes('Open this month.') && at('week').includes('Open this day.'));
+  assert.equal(at('week').split('Open this day.').length - 1, 3, 'in a week read to Wednesday, only the three days so far open');
+  const noOpen = html(createElement(TokensBody, { vm: tokensVM('last90'), now: NOW }));
+  assert.ok(!noOpen.includes('Open this week.') && noOpen.includes('Tap a bar for its numbers'), 'with nothing to open, a bar only shows its numbers');
+});
+
+test('the hourly screen time chart does not open anything, and says what a tap does', () => {
+  const markup = clean(html(createElement(ScreenTimeBody, { vm: screenVM('day'), spend: null, config: view.config, now: NOW, open: () => {} })), 'Screen time day');
+  assert.ok(!markup.includes('<button type="button" class="col'), 'no bar is a button');
+  assert.ok(markup.includes('Hover a bar for its minutes') && markup.includes('Tap a bar for its minutes'));
+  const week = html(createElement(ScreenTimeBody, { vm: screenVM('week'), spend: null, config: view.config, now: NOW, open: () => {} }));
+  assert.ok(week.includes('Open this day.') && week.includes('Tap a bar for its hours, tap again to open that day'));
+});
+
+test('a tap selects a bar first, a second tap opens it or clears it, and a click opens at once', () => {
+  assert.equal(tapAction('mouse', null, 'a', true), 'open');
+  assert.equal(tapAction('mouse', null, 'a', false), 'none');
+  assert.equal(tapAction('touch', null, 'a', true), 'select');
+  assert.equal(tapAction('touch', 'b', 'a', true), 'select');
+  assert.equal(tapAction('touch', 'a', 'a', true), 'open');
+  assert.equal(tapAction('touch', 'a', 'a', false), 'clear');
+  assert.equal(tapAction('pen', 'a', 'a', true), 'open', 'only a touch selects first');
+  assert.deepEqual(barHint('week', 'numbers'), { mouse: 'Click a bar to open that week', touch: 'Tap a bar for its numbers, tap again to open that week' });
+  assert.deepEqual(barHint(null, 'hours'), { mouse: 'Hover a bar for its hours', touch: 'Tap a bar for its hours' });
+  assert.deepEqual(['day', 'week', 'month', 'last90', 'year', 'all'].map(drillUnit), [null, 'day', 'day', 'week', 'month', 'week']);
 });
 
 test('Tokens shows Unknown for a stale computer alone today, and an empty state when nothing ran', () => {
