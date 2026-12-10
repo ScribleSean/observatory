@@ -43,10 +43,21 @@ const priced=day=>{
 };
 
 const COUNTS=['inputTokens','cacheReadTokens','cacheCreationTokens','outputTokens','totalTokens'];
+const PARTS=['input','cached','cacheWrites','output'];
+// The rule of estimate() (scripts/api-estimate.mjs): usd is exact only when every model is priced. Otherwise
+// it is Unknown, usdAtLeast keeps the priced part (null when nothing was priced) and unpricedTokens counts the
+// tokens left out (Unknown when one cannot be read).
+function finish({usd,parts,coveredTokens,excluded,unpricedTokens}) {
+  const exact=coveredTokens>0 && excluded===0;
+  return {usd:exact?usd:null,parts:exact?parts:null,usdAtLeast:!exact && coveredTokens?usd:null,
+    unpricedTokens,coveredTokens,excluded,checked:prices.checkedOn};
+}
+// What a result priced, whether or not it was exact.
+const pricedPart=result=>result.usd ?? result.usdAtLeast ?? 0;
 // A model row's counts may say how much of them ran in the fast tier (`fast`, a Codex day's). That part is
 // multiplied by the model's fast multiplier, as the ledger prices a fast request (scripts/ledger.mjs priceAt).
 // Everything else is estimate()'s standard price.
-function modelEstimate(model,on) {
+export function modelEstimate(model,on={date:null}) {
   const fast=model.fast;
   if(fast===null || typeof fast!=='object' || !COUNTS.every(key=>Number.isSafeInteger(fast[key]) && fast[key]>=0 && fast[key]<=model[key]))
     return estimate([model],on);
@@ -55,19 +66,17 @@ function modelEstimate(model,on) {
   if(standard.excluded || quick.excluded)return estimate([{...model,inferred:true}],on);
   const price=(on.date?priceOn(model.model,on.date):null) ?? prices.models[model.model];
   const multiplier=price?.fastMultiplier ?? 1;
-  const parts=standard.parts || quick.parts?Object.fromEntries(Object.keys(standard.parts ?? quick.parts)
-    .map(key=>[key,(standard.parts?.[key] ?? 0)+(quick.parts?.[key] ?? 0)*multiplier])):null;
-  const coveredTokens=standard.coveredTokens+quick.coveredTokens;
-  return {usd:coveredTokens?(standard.usd ?? 0)+(quick.usd ?? 0)*multiplier:null,parts:coveredTokens?parts:null,coveredTokens,excluded:0,checked:standard.checked};
+  return finish({usd:pricedPart(standard)+pricedPart(quick)*multiplier,
+    parts:Object.fromEntries(PARTS.map(key=>[key,(standard.parts?.[key] ?? 0)+(quick.parts?.[key] ?? 0)*multiplier])),
+    coveredTokens:standard.coveredTokens+quick.coveredTokens,excluded:0,unpricedTokens:0});
 }
-// estimate() for model rows that may carry a fast part, in the same shape.
+// estimate() for model rows that may carry a fast part, with the same rule and shape.
 export function dayEstimate(models,on={date:null}) {
   const each=models.map(model=>modelEstimate(model,on));
-  const coveredTokens=each.reduce((sum,part)=>sum+part.coveredTokens,0);
-  const parts=coveredTokens?Object.fromEntries(['input','cached','cacheWrites','output']
-    .map(key=>[key,each.reduce((sum,part)=>sum+(part.parts?.[key] ?? 0),0)])):null;
-  return {usd:coveredTokens?each.reduce((sum,part)=>sum+(part.usd ?? 0),0):null,parts,coveredTokens,
-    excluded:each.reduce((sum,part)=>sum+part.excluded,0),checked:prices.checkedOn};
+  return finish({usd:each.reduce((sum,part)=>sum+pricedPart(part),0),
+    parts:Object.fromEntries(PARTS.map(key=>[key,each.reduce((sum,part)=>sum+(part.parts?.[key] ?? 0),0)])),
+    coveredTokens:each.reduce((sum,part)=>sum+part.coveredTokens,0),excluded:each.reduce((sum,part)=>sum+part.excluded,0),
+    unpricedTokens:each.some(part=>part.unpricedTokens===null)?null:each.reduce((sum,part)=>sum+part.unpricedTokens,0)});
 }
 
 const localDate=new Intl.DateTimeFormat('en-CA',{timeZone:TIME_ZONE,year:'numeric',month:'2-digit',day:'2-digit'});

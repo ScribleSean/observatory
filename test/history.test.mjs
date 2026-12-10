@@ -146,6 +146,37 @@ test('after a reader update a day inside the kept logs heals, and a day at the c
   } finally {store.close();}
 }));
 
+test('a day with an unpriced model has an Unknown price, a lower bound and the tokens left out, read and kept',()=>withFolder(async folder=>{
+  const {dayEstimate,modelEstimate}=await import('../scripts/token-store.mjs');
+  const {estimate}=await import('../scripts/api-estimate.mjs');
+  const {tokensFromSettings}=await import('../scripts/windows-snapshot.mjs');
+  const row=(model,n,extra={})=>({model,inputTokens:n,cacheReadTokens:0,cacheCreationTokens:0,outputTokens:n,totalTokens:2*n,...extra});
+  const on={date:'2026-12-01'};
+  const priced=estimate([row('gpt-5.6',1e6)],on).usd;
+  assert.ok(priced>0);
+  const expected={usd:null,parts:null,usdAtLeast:priced,unpricedTokens:2e6,coveredTokens:2e6,excluded:1};
+  const pick=value=>Object.fromEntries(Object.keys(expected).map(key=>[key,value[key]]));
+  // The same rule as estimate() itself.
+  assert.deepEqual(pick(estimate([row('gpt-5.6',1e6),row('codex-auto-review',1e6)],on)),expected);
+  assert.deepEqual(pick(dayEstimate([row('gpt-5.6',1e6),row('codex-auto-review',1e6)],on)),expected);
+  // A fast part is still priced at the multiplier, and the unpriced model still makes the day Unknown.
+  const fast=row('gpt-5.6',1e6,{fast:row('gpt-5.6',5e5)});
+  assert.deepEqual(pick(modelEstimate(fast,on)),{usd:priced*1.5,parts:modelEstimate(fast,on).parts,usdAtLeast:null,unpricedTokens:0,coveredTokens:2e6,excluded:0});
+  assert.deepEqual(pick(dayEstimate([fast,row('codex-auto-review',1e6)],on)),{...expected,usdAtLeast:priced*1.5});
+  assert.deepEqual(pick(modelEstimate(row('codex-auto-review',1e6,{fast:row('codex-auto-review',5e5)}),on)),
+    {usd:null,parts:null,usdAtLeast:null,unpricedTokens:2e6,coveredTokens:0,excluded:1});
+  // The Codex token row on every host, and a saved day when it is shown.
+  const profile=(model,n)=>({date:'2026-12-01',model,effort:'high',speed:'standard',inputTokens:n,cacheReadTokens:0,cacheCreationTokens:0,
+    outputTokens:n,reasoningOutputTokens:0,totalTokens:2*n});
+  const day=tokensFromSettings({profiles:[],tools:[],tokenProfiles:[profile('gpt-5.6',1e6),profile('codex-auto-review',1e6)]},'Mac').days[0];
+  assert.deepEqual(pick(day.apiEstimate),expected);
+  const store=await openTokenStore(folder);
+  try {
+    const [kept]=keepTokenDays(store,'codex',[day]);
+    assert.deepEqual(pick(kept.apiEstimate),expected);
+  } finally {store.close();}
+}));
+
 test('a saved day is priced at the price of its date, so a later price change does not reach back',()=>withFolder(async folder=>{
   const store=await openTokenStore(folder);
   try {
