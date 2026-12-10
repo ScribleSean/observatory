@@ -79,15 +79,21 @@ test('a newer reader version replaces a saved day even when smaller, and the sam
   old.prepare('INSERT INTO token_days VALUES (?,?,?,?)').run('codex','2026-10-01',900,JSON.stringify(day('2026-10-01',900)));
   old.close();
   const store=await openTokenStore(folder);
+  // The oldest log still on disk was last written on 2026-09-01, so a later day has all its logs.
+  const oldestLogAt=Date.parse('2026-09-01T16:00:00Z');
   try {
+    keepTokenDays(store,'codex',[day('2026-09-01',900)],{version:0});
     // A day an older reader over-counted heals once a newer reader reads it.
-    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-01',300)],{version:1})),[['2026-10-01',300]]);
+    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-01',300)],{version:1,oldestLogAt})),[['2026-09-01',900],['2026-10-01',300]]);
+    // A day at the edge may have lost logs, so even a newer reader keeps its larger count.
+    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-09-01',100)],{version:1,oldestLogAt})),[['2026-09-01',900],['2026-10-01',300]]);
+    // Without an edge, no day is known to have all its logs.
+    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-01',100)],{version:2})),[['2026-09-01',900],['2026-10-01',300]]);
     // The same reader still keeps the larger count, so a day whose logs were deleted does not shrink.
-    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-01',200)],{version:1})),[['2026-10-01',300]]);
-    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-01',400)],{version:1})),[['2026-10-01',400]]);
+    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-01',200)],{version:1,oldestLogAt})),[['2026-09-01',900],['2026-10-01',300]]);
+    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-01',400)],{version:1,oldestLogAt})),[['2026-09-01',900],['2026-10-01',400]]);
     // An older reader, say on a computer not yet updated, never replaces a newer reader's day.
-    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-01',999)],{version:0})),[['2026-10-01',400]]);
-    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-01',100)],{version:2})),[['2026-10-01',100]]);
+    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-01',999)],{version:0,oldestLogAt})),[['2026-09-01',900],['2026-10-01',400]]);
   } finally {store.close();}
 }));
 
@@ -107,6 +113,36 @@ test('saved Codex tokens that ran in the fast tier are priced at the fast multip
     const [kept]=keepTokenDays(store,'codex',[mixed]);
     assert.equal(kept.apiEstimate.usd,standard*3);
     assert.equal(kept.models[0].apiEstimate.usd,standard*3);
+  } finally {store.close();}
+}));
+
+test('after a reader update a day inside the kept logs heals, and a day at the cleanup edge keeps its larger count',()=>withFolder(async folder=>{
+  const {DatabaseSync}=await import('node:sqlite');
+  const {utimes}=await import('node:fs/promises');
+  const claude=path.join(folder,'claude'),data=path.join(folder,'data');
+  await mkdir(path.join(claude,'projects','fictional'),{recursive:true});
+  // Cleanup already removed an older log of 2026-09-20. The one left was last written that day.
+  const edge=path.join(claude,'projects','fictional','edge.jsonl');
+  await writeFile(edge,reply('a','2026-09-20T15:00:00Z',usage(1000,200)));
+  await utimes(edge,new Date('2026-09-20T15:00:00Z'),new Date('2026-09-20T15:00:00Z'));
+  await writeFile(path.join(claude,'projects','fictional','new.jsonl'),reply('b','2026-10-20T15:00:00Z',usage(300,40)));
+  const config=testConfig(data,{sources:quiet});
+  const {readClaudeRoots}=await import('../scripts/token-roots.mjs');
+  const readers={claudeCode:()=>readClaudeRoots([{claudeFolder:claude}])};
+  // Days an older reader saved, both larger than the logs now say.
+  const saved=await openTokenStore(data);
+  saved.close();
+  const db=new DatabaseSync(path.join(data,'private-history','tokens.sqlite'));
+  const row=(date,total)=>JSON.stringify({date,inputTokens:total,cacheReadTokens:0,cacheCreationTokens:0,outputTokens:0,totalTokens:total,requestCount:1});
+  for(const [date,total] of [['2026-09-20',5000],['2026-10-20',9000]])
+    db.prepare('INSERT INTO token_days (engine,date,total,day,version) VALUES (?,?,?,?,0)').run('claude',date,total,row(date,total));
+  db.close();
+  const store=await openTokenStore(data);
+  try {
+    const {data:snapshot}=await buildSnapshot(config,readers,{now:new Date('2026-10-21T12:00:00Z'),keepDays:(engine,days,options)=>keepTokenDays(store,engine,days,options)});
+    const days=Object.fromEntries(snapshot.providerTokenSources[0].days.map(day=>[day.date,day.totalTokens]));
+    assert.deepEqual(days,{'2026-09-20':5000,'2026-10-20':340});
+    assert.ok(!JSON.stringify(snapshot).includes('oldestLogAt'));
   } finally {store.close();}
 }));
 

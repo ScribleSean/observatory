@@ -957,3 +957,21 @@ test('a running total from the turn of the first ledger record is that request, 
     assert.deepEqual(await collectSettings(logs,{cacheDirectory:cache}),cold,'a warm cache agrees');
   });
 });
+
+test('the reader says when the oldest log still on disk was last written',async()=>{
+  await inTemporary(async root=>{
+    const logs=path.join(root,'logs');
+    fs.mkdirSync(path.join(logs,'sessions'),{recursive:true});fs.mkdirSync(path.join(logs,'archived_sessions'));
+    const stamp=now();
+    const write=(name,id,mtime)=>{
+      const file=path.join(logs,name==='old'?'archived_sessions':'sessions',`rollout-${name}.jsonl`);
+      fs.writeFileSync(file,jsonl([{type:'session_meta',timestamp:stamp,payload:{id}},{...usage(100),timestamp:stamp}]));
+      fs.utimesSync(file,mtime,mtime);
+    };
+    write('old','one',new Date('2026-09-01T16:00:00Z'));
+    write('new','two',new Date());
+    let oldest=null;
+    assert.equal((await collectSettings(logs,{onOldestLog:at=>{oldest=at;}})).status,'ok');
+    assert.equal(oldest,Date.parse('2026-09-01T16:00:00Z'));
+  });
+});

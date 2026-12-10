@@ -940,6 +940,8 @@ async function collect(folder,options,{retryCache=true,cacheBudget=null,readBudg
   const cutoff=BigInt((now??new Date()).getTime())*1000n-8n*86400n*1000000n;
   const candidates=candidateFiles(root,limits,readBudget);
   const sessions=new Map(),lineages=new Map(),selectedMetadata=new Map();
+  // When the oldest log still on disk was last written, for onOldestLog (scripts/token-store.mjs keepTokenDays).
+  let oldestLogAt=Infinity;
   const lineage=identity=>{
     if(!lineages.has(identity))lineages.set(identity,identity);
     while(lineages.get(identity)!==identity) {
@@ -963,6 +965,7 @@ async function collect(folder,options,{retryCache=true,cacheBudget=null,readBudg
       long=first.length>=limits.firstLineBytes&&first.at(-1)!==10;
     }
     readBudget.charge(first.length);
+    oldestLogAt=Math.min(oldestLogAt,Number(info.mtimeNs/1000000n));
     let meta;
     if(long) {
       meta={};
@@ -1010,14 +1013,15 @@ async function collect(folder,options,{retryCache=true,cacheBudget=null,readBudg
     tools:[...tools.values()].sort((a,b)=>compareTuples(a.key,b.key))
       .map(({key:[date,category,tool,namespace],count})=>({date,category,tool,namespace,count})),
     scope:'Recent saved Codex logs only'};
+  if(Number.isFinite(oldestLogAt))options.onOldestLog?.(oldestLogAt);
   readBudget.check();
   return result;
 }
 
 export async function collectSettings(codexFolder,{cacheDirectory=null,now=new Date(),cacheScanBudget=null,
-  limits={},clock,cacheClass=SettingsCache,readBudget=null}={}) {
+  limits={},clock,cacheClass=SettingsCache,readBudget=null,onOldestLog=null}={}) {
   limits=readerLimits(limits);
   readBudget??=new ReadBudget({limits,clock});
   const unpacked=await unpack(realpath(codexFolder),limits,readBudget);
-  return collect(codexFolder,{cacheDirectory,now,cacheScanBudget,limits,clock,cacheClass,unpacked},{readBudget});
+  return collect(codexFolder,{cacheDirectory,now,cacheScanBudget,limits,clock,cacheClass,unpacked,onOldestLog},{readBudget});
 }

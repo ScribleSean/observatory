@@ -3,6 +3,7 @@ import path from 'node:path';
 import {privateFolder} from '../lib/private-folder.mjs';
 import {estimate} from './api-estimate.mjs';
 import {priceOn,prices} from './price-table.mjs';
+import {TIME_ZONE} from '../lib/timezone.mjs';
 
 // Claude Code deletes transcripts after 30 days by default, so each computer keeps
 // its own daily token totals here for good. Only daily counts are kept, never log text.
@@ -69,19 +70,24 @@ export function dayEstimate(models,on={date:null}) {
     excluded:each.reduce((sum,part)=>sum+part.excluded,0),checked:prices.checkedOn};
 }
 
-// A day read now by the same reader replaces the saved one unless it counts fewer tokens, which happens
-// once some of that day's logs are deleted. A newer reader replaces it whatever it counts, and an older
-// one never does. Returns every saved day for the engine, oldest first.
-export function keepTokenDays(db,engine,days,{version=READER_VERSIONS[engine]}={}) {
+const localDate=new Intl.DateTimeFormat('en-CA',{timeZone:TIME_ZONE,year:'numeric',month:'2-digit',day:'2-digit'});
+// A day read now replaces the saved one unless it counts fewer tokens, which happens once some of that
+// day's logs are deleted. A tool's cleanup deletes the oldest logs first, so a day after the date of the
+// oldest log still on disk (oldestLogAt, in ms) has all of its logs. There a newer reader replaces the
+// saved day whatever it counts, so a day an older reader over-counted heals. At or before that date, or
+// with no date, the larger count stays. An older reader never replaces a newer one's day.
+// Returns every saved day for the engine, oldest first.
+export function keepTokenDays(db,engine,days,{version=READER_VERSIONS[engine],oldestLogAt=null}={}) {
   if(!ENGINES.includes(engine))throw Error('Unknown token engine');
   const saved=db.prepare('SELECT total,version FROM token_days WHERE engine=? AND date=?');
   const write=db.prepare('INSERT OR REPLACE INTO token_days (engine,date,total,day,version) VALUES (?,?,?,?,?)');
+  const edge=Number.isFinite(oldestLogAt)?localDate.format(new Date(oldestLogAt)):null;
   db.exec('BEGIN');
   try {
     for(const day of days) {
       if(!date(day?.date) || !Number.isSafeInteger(day.totalTokens) || day.totalTokens<0)continue;
       const prior=saved.get(engine,day.date);
-      if(prior && (prior.version>version || (prior.version===version && prior.total>day.totalTokens)))continue;
+      if(prior && (prior.version>version || (prior.total>day.totalTokens && !(prior.version<version && edge!==null && day.date>edge))))continue;
       write.run(engine,day.date,day.totalTokens,JSON.stringify(unpriced(day)),version);
     }
     db.exec('COMMIT');

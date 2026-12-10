@@ -666,7 +666,7 @@ async function saveCache(directory, rootKey, logs, carry = new Map()) {
   }
 }
 
-export async function collectClaudeUsage(claudeFolder, { now = new Date(), limits = {}, cacheDirectory = null } = {}) {
+export async function collectClaudeUsage(claudeFolder, { now = new Date(), limits = {}, cacheDirectory = null, onOldestLog = null } = {}) {
   void now;
   const caps = { MAX_FILES, MAX_TOTAL_BYTES, MAX_LINE_BYTES, MAX_LINES, ...limits };
   try {
@@ -717,6 +717,9 @@ export async function collectClaudeUsage(claudeFolder, { now = new Date(), limit
     if (!logs.some(({ log }) => log.saw) || !records.size) return unavailable();
     const days = summarize(records);
     if (cache && (reread || cache.size !== logs.length)) await saveCache(cacheDirectory, rootKey, logs);
+    // onOldestLog gets when the oldest log still on disk was last written. Cleanup deletes the oldest logs
+    // first, so a later day has all of its logs (scripts/token-store.mjs keepTokenDays).
+    onOldestLog?.(logs.reduce((oldest, { info }) => Math.min(oldest, Number(info.mtimeNs / 1000000n)), Infinity));
     return { provider: 'claude-code', status: 'ok', scope: 'Recorded Claude Code requests', days };
   } catch {
     return unavailable();
