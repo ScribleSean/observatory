@@ -346,7 +346,8 @@ export function BarPlot({ columns, max, className = 'spend', unknownHeight = 14,
             const click = () => {
               const action = tapAction(pointer.current, picked, column.key, Boolean(column.button));
               pointer.current = 'mouse';
-              if (action === 'open') column.button?.onClick();
+              // Opening moves the range, and the chart may stay mounted with a bar of the same key, so nothing stays picked.
+              if (action === 'open') { setPicked(null); setHovered(null); column.hover?.onLeave(); column.button?.onClick(); }
               else if (action === 'select') { setPicked(column.key); enter(); }
               else if (action === 'clear') unpick();
             };
