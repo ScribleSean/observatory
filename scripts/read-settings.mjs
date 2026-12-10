@@ -534,7 +534,8 @@ function toolCallId(event) {
 // time of the fork. copiedTotals(id) gives the running totals and tool call ids
 // in the log of the thread whose session_meta came later, and those turns and
 // calls are left out.
-export function summarize(events,cutoff,{retained=null,seen=null,hourTotals=null,readBudget=null,copiedTotals=null}={}) {
+// dates: a set that gets each date this log adds retained tokens to.
+export function summarize(events,cutoff,{retained=null,seen=null,hourTotals=null,readBudget=null,copiedTotals=null,dates=null}={}) {
   cutoff=cutoffMicros(cutoff);
   let model='unknown',effort='unknown',speed='unknown';
   let contextModel=null;
@@ -674,6 +675,7 @@ export function summarize(events,cutoff,{retained=null,seen=null,hourTotals=null
     }
     const key=JSON.stringify([date,model,effort,speed]);
     const destinations=[...(retained!==null?[retained]:[]),...(add.atOrAfterCutoff()?[profiles]:[])];
+    if(retained!==null)dates?.add(date);
     for(const destination of destinations) {
       if(!destination.has(key))destination.set(key,{date,model,effort,speed,inputTokens:0,cacheReadTokens:0,cacheCreationTokens:0,outputTokens:0,reasoningOutputTokens:0,totalTokens:0});
       const row=destination.get(key);
@@ -819,7 +821,7 @@ function* fileEvents(file,readBudget,limits) {
 
 // A compressed rollout is decompressed only here, one at a time, and its lines are let go once summarized.
 async function summarizeSessions(sessions,cutoff,cache,lineages,readBudget,limits,unpacked) {
-  const profiles=new Map(),tools=new Map(),retained=new Map(),seen=new Map(),hourTotals=new Map();
+  const profiles=new Map(),tools=new Map(),retained=new Map(),seen=new Map(),hourTotals=new Map(),datesOf=new Map();
   const events=identity=>{
     const {file,info}=sessions.get(identity);
     return cache?cache.events(file,info):fileEvents(file,readBudget,limits);
@@ -863,7 +865,9 @@ async function summarizeSessions(sessions,cutoff,cache,lineages,readBudget,limit
       if(saved&&!totals.has(parent)&&compressed(saved.file))
         totals.set(parent,totalsOf(await load(parent)));
     }
-    const [rows,calls]=summarize(await load(identity),cutoff,{retained,seen:seen.get(root),hourTotals,readBudget,copiedTotals});
+    const dates=new Set();
+    datesOf.set(identity,dates);
+    const [rows,calls]=summarize(await load(identity),cutoff,{retained,seen:seen.get(root),hourTotals,readBudget,copiedTotals,dates});
     for(const row of rows) {
       const key=JSON.stringify([row.date,row.model,row.effort,row.speed]);
       if(!profiles.has(key))profiles.set(key,row);
@@ -877,7 +881,7 @@ async function summarizeSessions(sessions,cutoff,cache,lineages,readBudget,limit
       else tools.set(id,{key,count:row.count});
     }
   }
-  return {profiles,tools,retained,hourTotals};
+  return {profiles,tools,retained,hourTotals,datesOf};
 }
 
 const windows=process.platform==='win32';
@@ -1007,21 +1011,32 @@ async function collect(folder,options,{retryCache=true,cacheBudget=null,readBudg
     if(retryCache&&cache.remaining>0)return await collect(folder,options,{retryCache:false,cacheBudget:cache.remaining,readBudget});
     throw new ValueError('Private Codex cache warming; complete report unavailable');
   }
-  const {profiles,tools,retained,hourTotals}=summary;
+  const {profiles,tools,retained,hourTotals,datesOf}=summary;
   const result={status:'ok',profiles:[...profiles.values()],tokenProfiles:[...retained.values()],
     hourTotals:[...hourTotals.keys()].sort(compareText).map(date=>({date,hours:hourTotals.get(date)})),
     tools:[...tools.values()].sort((a,b)=>compareTuples(a.key,b.key))
       .map(({key:[date,category,tool,namespace],count})=>({date,category,tool,namespace,count})),
     scope:'Recent saved Codex logs only'};
   if(Number.isFinite(oldestLogAt))options.onOldestLog?.(oldestLogAt);
+  // The log folders, relative to the Codex folder, that fed each day and every folder that holds logs now,
+  // so a saved day shrinks only while all of its folders remain (scripts/token-store.mjs keepTokenDays).
+  if(options.onSources) {
+    const folderOf=file=>path.relative(root,path.dirname(file));
+    const byDate=new Map();
+    for(const [identity,dates] of datesOf)for(const date of dates) {
+      if(!byDate.has(date))byDate.set(date,new Set());
+      byDate.get(date).add(folderOf(sessions.get(identity).file));
+    }
+    options.onSources({byDate,present:new Set(candidates.map(folderOf))});
+  }
   readBudget.check();
   return result;
 }
 
 export async function collectSettings(codexFolder,{cacheDirectory=null,now=new Date(),cacheScanBudget=null,
-  limits={},clock,cacheClass=SettingsCache,readBudget=null,onOldestLog=null}={}) {
+  limits={},clock,cacheClass=SettingsCache,readBudget=null,onOldestLog=null,onSources=null}={}) {
   limits=readerLimits(limits);
   readBudget??=new ReadBudget({limits,clock});
   const unpacked=await unpack(realpath(codexFolder),limits,readBudget);
-  return collect(codexFolder,{cacheDirectory,now,cacheScanBudget,limits,clock,cacheClass,unpacked,onOldestLog},{readBudget});
+  return collect(codexFolder,{cacheDirectory,now,cacheScanBudget,limits,clock,cacheClass,unpacked,onOldestLog,onSources},{readBudget});
 }

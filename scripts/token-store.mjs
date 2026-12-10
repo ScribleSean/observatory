@@ -20,15 +20,29 @@ const SCHEMA=`CREATE TABLE IF NOT EXISTS token_days (
   day TEXT NOT NULL CHECK (length(day) <= 100000),
   PRIMARY KEY (engine, date)
 ) WITHOUT ROWID`;
+// The last row a newer reader replaced with a smaller count, per engine and date, so a wrong heal can be undone.
+const REPLACED=`CREATE TABLE IF NOT EXISTS token_days_replaced (
+  engine TEXT NOT NULL CHECK (engine IN ('claude','codex')),
+  date TEXT NOT NULL CHECK (date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+  total INTEGER NOT NULL CHECK (total >= 0),
+  day TEXT NOT NULL CHECK (length(day) <= 100000),
+  version INTEGER NOT NULL,
+  sources TEXT,
+  replaced_at TEXT NOT NULL,
+  PRIMARY KEY (engine, date)
+) WITHOUT ROWID`;
 
 export async function openTokenStore(dataFolder) {
   const folder=await privateFolder(dataFolder,'private-history');
   const db=new DatabaseSync(path.join(folder,'tokens.sqlite'));
   db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE;');
   db.exec(SCHEMA);
+  db.exec(REPLACED);
+  const columns=db.prepare('PRAGMA table_info(token_days)').all().map(column=>column.name);
   // A store from before days carried their reader version holds days from version 0.
-  if(!db.prepare('PRAGMA table_info(token_days)').all().some(column=>column.name==='version'))
-    db.exec('ALTER TABLE token_days ADD COLUMN version INTEGER NOT NULL DEFAULT 0');
+  if(!columns.includes('version'))db.exec('ALTER TABLE token_days ADD COLUMN version INTEGER NOT NULL DEFAULT 0');
+  // The hashed log folders that fed a day. A day saved before they were kept has none, so it is never shrunk.
+  if(!columns.includes('sources'))db.exec('ALTER TABLE token_days ADD COLUMN sources TEXT');
   return db;
 }
 
@@ -81,23 +95,41 @@ export function dayEstimate(models,on={date:null}) {
 
 const localDate=new Intl.DateTimeFormat('en-CA',{timeZone:TIME_ZONE,year:'numeric',month:'2-digit',day:'2-digit'});
 // A day read now replaces the saved one unless it counts fewer tokens, which happens once some of that
-// day's logs are deleted. A tool's cleanup deletes the oldest logs first, so a day after the date of the
-// oldest log still on disk (oldestLogAt, in ms) has all of its logs. There a newer reader replaces the
-// saved day whatever it counts, so a day an older reader over-counted heals. At or before that date, or
-// with no date, the larger count stays. An older reader never replaces a newer one's day.
+// day's logs are deleted. A newer reader may still replace it with a smaller count, so a day an older reader
+// over-counted heals, but only when that day has all of its logs:
+// - it is after the date of the oldest log still on disk (oldestLogAt, in ms), since a tool's cleanup deletes
+//   the oldest logs first, and
+// - every log folder that fed it is still there (sources: byDate, the hashed folders that fed each date, and
+//   present, those that hold logs now), since a folder or a whole root can go out of order.
+// The row a heal replaces is kept in token_days_replaced. An older reader never replaces a newer one's day.
 // Returns every saved day for the engine, oldest first.
-export function keepTokenDays(db,engine,days,{version=READER_VERSIONS[engine],oldestLogAt=null}={}) {
+export function keepTokenDays(db,engine,days,{version=READER_VERSIONS[engine],oldestLogAt=null,sources=null}={}) {
   if(!ENGINES.includes(engine))throw Error('Unknown token engine');
-  const saved=db.prepare('SELECT total,version FROM token_days WHERE engine=? AND date=?');
-  const write=db.prepare('INSERT OR REPLACE INTO token_days (engine,date,total,day,version) VALUES (?,?,?,?,?)');
+  const saved=db.prepare('SELECT total,version,day,sources FROM token_days WHERE engine=? AND date=?');
+  const write=db.prepare('INSERT OR REPLACE INTO token_days (engine,date,total,day,version,sources) VALUES (?,?,?,?,?,?)');
+  const keep=db.prepare('INSERT OR REPLACE INTO token_days_replaced (engine,date,total,day,version,sources,replaced_at) VALUES (?,?,?,?,?,?,?)');
   const edge=Number.isFinite(oldestLogAt)?localDate.format(new Date(oldestLogAt)):null;
+  const folders=text=>{
+    try {const list=JSON.parse(text);return Array.isArray(list) && list.every(id=>typeof id==='string')?list:null;}
+    catch {return null;}
+  };
+  const fed=date=>sources?.byDate?.get(date) ?? new Set();
+  const present=sources?.present ?? null;
   db.exec('BEGIN');
   try {
     for(const day of days) {
       if(!date(day?.date) || !Number.isSafeInteger(day.totalTokens) || day.totalTokens<0)continue;
       const prior=saved.get(engine,day.date);
-      if(prior && (prior.version>version || (prior.total>day.totalTokens && !(prior.version<version && edge!==null && day.date>edge))))continue;
-      write.run(engine,day.date,day.totalTokens,JSON.stringify(unpriced(day)),version);
+      if(prior && prior.version>version)continue;
+      const before=prior && typeof prior.sources==='string'?folders(prior.sources):null;
+      if(prior && prior.total>day.totalTokens) {
+        const whole=prior.version<version && edge!==null && day.date>edge && before!==null && present!==null && before.every(id=>present.has(id));
+        if(!whole)continue;
+        keep.run(engine,day.date,prior.total,prior.day,prior.version,prior.sources,new Date().toISOString());
+      }
+      // The folders that fed the day so far stay with it. Unknown folders, now or before, leave it unknown.
+      const after=present===null || (prior && before===null)?null:[...new Set([...(before ?? []),...fed(day.date)])].sort((a,b)=>a.localeCompare(b));
+      write.run(engine,day.date,day.totalTokens,JSON.stringify(unpriced(day)),version,after===null?null:JSON.stringify(after));
     }
     db.exec('COMMIT');
   } catch(error) {db.exec('ROLLBACK');throw error;}

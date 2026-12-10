@@ -975,3 +975,24 @@ test('the reader says when the oldest log still on disk was last written',async(
     assert.equal(oldest,Date.parse('2026-09-01T16:00:00Z'));
   });
 });
+
+const byText=(a,b)=>a.localeCompare(b);
+test('the reader says which log folders fed each day, and which hold logs now',async()=>{
+  await inTemporary(async root=>{
+    const logs=path.join(root,'logs');
+    const stamp='2026-12-01T15:00:00Z';
+    const write=(folder,id,n)=>{
+      const dir=path.join(logs,folder);
+      fs.mkdirSync(dir,{recursive:true});
+      fs.writeFileSync(path.join(dir,`rollout-${id}.jsonl`),jsonl([{type:'session_meta',timestamp:stamp,payload:{id}},{...usage(n),timestamp:stamp}]));
+    };
+    write(path.join('sessions','2026','12','01'),'one',100);
+    write('archived_sessions','two',200);
+    fs.mkdirSync(path.join(logs,'sessions','empty'),{recursive:true});
+    let sources=null;
+    assert.equal((await collectSettings(logs,{now:new Date('2026-12-02T00:00:00Z'),onSources:value=>{sources=value;}})).status,'ok');
+    const day=path.join('sessions','2026','12','01');
+    assert.deepEqual([...sources.present].sort(byText),['archived_sessions',day].sort(byText));
+    assert.deepEqual(Object.fromEntries([...sources.byDate].map(([date,set])=>[date,[...set].sort(byText)])),{'2026-12-01':['archived_sessions',day].sort(byText)});
+  });
+});

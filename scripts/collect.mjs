@@ -217,10 +217,10 @@ async function ledgerAndHistory({host,readers,ledgerRead,store,now,limits,live,t
   } catch {return {row,history:null};}
 }
 
-// When a tool's oldest log still on disk was last written, carried from its reader to keepDays. A symbol
-// key, so it never reaches the snapshot.
-const OLDEST_LOG=Symbol('oldestLogAt');
-const withOldestLog=(row,raw)=>Number.isFinite(raw?.oldestLogAt)?{...row,[OLDEST_LOG]:raw.oldestLogAt}:row;
+// What a tool's reader knows about its logs on disk (when the oldest was last written, and which log folders
+// fed each day), carried to keepDays. A symbol key, so it never reaches the snapshot.
+const LOG_FACTS=Symbol('logFacts');
+const withLogFacts=(row,raw)=>({...row,[LOG_FACTS]:{oldestLogAt:Number.isFinite(raw?.oldestLogAt)?raw.oldestLogAt:null,sources:raw?.logSources ?? null}});
 
 export async function buildSnapshot(config,readers,{previous=null,now=new Date(),keepDays=null,ledgerStore=null,join,git}={}) {
   const at=now.toISOString(),host=config.host,other=OTHER[host];
@@ -260,11 +260,11 @@ export async function buildSnapshot(config,readers,{previous=null,now=new Date()
     config.platform==='linux'?null:read('screenTime',raw=>{const {intervals:_i,trackingIntervals:_t,...safe}=cleanActivity(raw,host);return {...safe,checkedAt:at};}),
     read('codex',raw=>{
       const settings={...cleanSettings(raw,host),checkedAt:at};
-      const tokens=withOldestLog(withRoots({...attachTokenHours(tokensFromSettings(settings,host),raw.hourTotals),checkedAt:at},raw),raw);
+      const tokens=withLogFacts(withRoots({...attachTokenHours(tokensFromSettings(settings,host),raw.hourTotals),checkedAt:at},raw),raw);
       return {settings,tokens};
     }),
     read('codexLimits',value=>value),
-    read('claudeCode',raw=>withOldestLog(withRoots(cleanClaudeTokenSource(raw,host,at,{hours:true}),raw),raw)),
+    read('claudeCode',raw=>withLogFacts(withRoots(cleanClaudeTokenSource(raw,host,at,{hours:true}),raw),raw)),
     read('claudeLimits',value=>value),
     readProjects(),
     read('grokLimits',value=>value),
@@ -280,7 +280,7 @@ export async function buildSnapshot(config,readers,{previous=null,now=new Date()
     ()=>({status:'unavailable',provider:'Codex',scope:'account',windows:[],history:[],dailyUsageBuckets:[]}));
   const kept=(engine,row)=>{
     if(!keepDays || row.status!=='ok' || !Array.isArray(row.days))return row;
-    try {const {[OLDEST_LOG]:oldestLogAt,...rest}=row;return {...rest,days:keepDays(engine,row.days,{oldestLogAt})};}
+    try {const {[LOG_FACTS]:facts,...rest}=row;return {...rest,days:keepDays(engine,row.days,facts ?? {})};}
     catch {return row;}
   };
   codex.tokens=kept('codex',codex.tokens);

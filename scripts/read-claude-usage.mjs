@@ -433,9 +433,12 @@ function observe(event) {
   return { key, instant, model: modelName(rawModel), raw, values };
 }
 
-function addRecord(records, { key, instant, model, raw, values }) {
-  const current = { instant, model, raw, values };
+// folder: the log folder the observation was read from. A request keeps every folder it was read from.
+function addRecord(records, { key, instant, model, raw, values }, folder = null) {
   const prior = records.get(key);
+  const folders = new Set(prior?.folders ?? []);
+  if (folder !== null) folders.add(folder);
+  const current = { instant, model, raw, values, folders };
   if (!prior) {
     records.set(key, current);
     return;
@@ -445,7 +448,7 @@ function addRecord(records, { key, instant, model, raw, values }) {
   // scripts/sources/claude.mjs does. Counts that move in different directions, or chunks that name different models,
   // are not a reason to drop the day.
   const sum = (values) => values.reduce((total, value) => total + value, 0);
-  records.set(key, { ...(sum(current.values) > sum(prior.values) ? current : prior), instant: earliest });
+  records.set(key, { ...(sum(current.values) > sum(prior.values) ? current : prior), instant: earliest, folders });
 }
 
 function fileLog() {
@@ -666,7 +669,7 @@ async function saveCache(directory, rootKey, logs, carry = new Map()) {
   }
 }
 
-export async function collectClaudeUsage(claudeFolder, { now = new Date(), limits = {}, cacheDirectory = null, onOldestLog = null } = {}) {
+export async function collectClaudeUsage(claudeFolder, { now = new Date(), limits = {}, cacheDirectory = null, onOldestLog = null, onSources = null } = {}) {
   void now;
   const caps = { MAX_FILES, MAX_TOTAL_BYTES, MAX_LINE_BYTES, MAX_LINES, ...limits };
   try {
@@ -713,13 +716,24 @@ export async function collectClaudeUsage(claudeFolder, { now = new Date(), limit
       logs.push({ name, info: before, log });
     }
     const records = new Map();
-    for (const { log } of logs) for (const observation of log.list) addRecord(records, observation);
+    for (const { name, log } of logs) for (const observation of log.list) addRecord(records, observation, pathApi.dirname(name));
     if (!logs.some(({ log }) => log.saw) || !records.size) return unavailable();
     const days = summarize(records);
     if (cache && (reread || cache.size !== logs.length)) await saveCache(cacheDirectory, rootKey, logs);
     // onOldestLog gets when the oldest log still on disk was last written. Cleanup deletes the oldest logs
     // first, so a later day has all of its logs (scripts/token-store.mjs keepTokenDays).
     onOldestLog?.(logs.reduce((oldest, { info }) => Math.min(oldest, Number(info.mtimeNs / 1000000n)), Infinity));
+    // onSources gets the log folders, relative to projects, that fed each day and every folder that holds logs now,
+    // so a saved day shrinks only while all of its folders remain (scripts/token-store.mjs keepTokenDays).
+    if (onSources) {
+      const byDate = new Map();
+      for (const { instant, folders } of records.values()) {
+        const [date] = newYorkDayAndHour(instant);
+        if (!byDate.has(date)) byDate.set(date, new Set());
+        for (const folder of folders) byDate.get(date).add(folder);
+      }
+      onSources({ byDate, present: new Set(found.files.map((file) => pathApi.dirname(pathApi.relative(projects, file)))) });
+    }
     return { provider: 'claude-code', status: 'ok', scope: 'Recorded Claude Code requests', days };
   } catch {
     return unavailable();
