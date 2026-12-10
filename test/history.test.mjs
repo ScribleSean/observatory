@@ -84,29 +84,29 @@ test('a newer reader version replaces a saved day even when smaller, and the sam
   const oldestLogAt=Date.parse('2026-09-01T16:00:00Z');
   const fed=(date,ids,present=ids)=>({byDate:new Map([[date,new Set(ids)]]),present:new Set(present)});
   try {
-    keepTokenDays(store,'codex',[day('2026-09-01',900)],{version:0,sources:fed('2026-09-01',['f1'])});
-    keepTokenDays(store,'codex',[day('2026-10-02',800)],{version:0,sources:fed('2026-10-02',['f1','f2'])});
+    keepTokenDays(store,'codex',[day('2026-09-01',900)],{version:0,sources:fed('2026-09-01',['00000000000a'])});
+    keepTokenDays(store,'codex',[day('2026-10-02',800)],{version:0,sources:fed('2026-10-02',['00000000000a','00000000000b'])});
     // A day saved before its folders were kept cannot show it has all its logs, so it keeps the larger count.
-    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-01',300)],{version:1,oldestLogAt,sources:fed('2026-10-01',['f1'])})),
+    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-01',300)],{version:1,oldestLogAt,sources:fed('2026-10-01',['00000000000a'])})),
       [['2026-09-01',900],['2026-10-01',900],['2026-10-02',800]]);
     // A day an older reader over-counted heals once a newer reader reads it with all its folders.
-    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-02',300)],{version:1,oldestLogAt,sources:fed('2026-10-02',['f1','f2'])})),
+    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-02',300)],{version:1,oldestLogAt,sources:fed('2026-10-02',['00000000000a','00000000000b'])})),
       [['2026-09-01',900],['2026-10-01',900],['2026-10-02',300]]);
     // A day at the edge may have lost logs, so even a newer reader keeps its larger count.
-    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-09-01',100)],{version:1,oldestLogAt,sources:fed('2026-09-01',['f1'])})),
+    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-09-01',100)],{version:1,oldestLogAt,sources:fed('2026-09-01',['00000000000a'])})),
       [['2026-09-01',900],['2026-10-01',900],['2026-10-02',300]]);
     // Without an edge, or with a folder that fed the day gone, no day is known to have all its logs.
-    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-02',100)],{version:2,sources:fed('2026-10-02',['f1','f2'])})),
+    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-02',100)],{version:2,sources:fed('2026-10-02',['00000000000a','00000000000b'])})),
       [['2026-09-01',900],['2026-10-01',900],['2026-10-02',300]]);
-    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-02',100)],{version:2,oldestLogAt,sources:fed('2026-10-02',['f1'])})),
+    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-02',100)],{version:2,oldestLogAt,sources:fed('2026-10-02',['00000000000a'])})),
       [['2026-09-01',900],['2026-10-01',900],['2026-10-02',300]]);
     // The same reader still keeps the larger count, so a day whose logs were deleted does not shrink.
-    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-02',200)],{version:1,oldestLogAt,sources:fed('2026-10-02',['f1','f2'])})),
+    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-02',200)],{version:1,oldestLogAt,sources:fed('2026-10-02',['00000000000a','00000000000b'])})),
       [['2026-09-01',900],['2026-10-01',900],['2026-10-02',300]]);
-    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-02',400)],{version:1,oldestLogAt,sources:fed('2026-10-02',['f1','f2'])})),
+    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-02',400)],{version:1,oldestLogAt,sources:fed('2026-10-02',['00000000000a','00000000000b'])})),
       [['2026-09-01',900],['2026-10-01',900],['2026-10-02',400]]);
     // An older reader, say on a computer not yet updated, never replaces a newer reader's day.
-    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-02',999)],{version:0,oldestLogAt,sources:fed('2026-10-02',['f1','f2'])})),
+    assert.deepEqual(totals(keepTokenDays(store,'codex',[day('2026-10-02',999)],{version:0,oldestLogAt,sources:fed('2026-10-02',['00000000000a','00000000000b'])})),
       [['2026-09-01',900],['2026-10-01',900],['2026-10-02',400]]);
     // The heal kept the row it replaced.
     assert.deepEqual(store.prepare('SELECT date,total,version FROM token_days_replaced').all().map(row=>({...row})),[{date:'2026-10-02',total:800,version:0}]);
@@ -194,7 +194,7 @@ test('a day with an unpriced model has an Unknown price, a lower bound and the t
   } finally {store.close();}
 }));
 
-test('a newer reader shrinks a day only while every log folder that fed it remains, and keeps the row it replaced',()=>withFolder(async folder=>{
+test('a newer reader shrinks a day only while every session file that fed it remains, and keeps the row it replaced',()=>withFolder(async folder=>{
   const {DatabaseSync}=await import('node:sqlite');
   const {utimes}=await import('node:fs/promises');
   const {readClaudeRoots}=await import('../scripts/token-roots.mjs');
@@ -208,7 +208,7 @@ test('a newer reader shrinks a day only while every log folder that fed it remai
   // The oldest log on disk sets the cleanup edge at 2026-10-01. Both days below are after it.
   await write('old','ancient.jsonl',reply('z','2026-10-01T15:00:00Z',usage(1,1)),'2026-10-01T15:00:00Z');
   await write('alpha','one.jsonl',reply('a','2026-10-15T15:00:00Z',usage(100,0))+reply('c','2026-10-20T15:00:00Z',usage(500,0)));
-  await write('beta','two.jsonl',reply('b','2026-10-15T16:00:00Z',usage(50,0)));
+  await write('alpha','two.jsonl',reply('b','2026-10-15T16:00:00Z',usage(50,0)));
   const config=testConfig(data,{sources:quiet});
   const readers={claudeCode:()=>readClaudeRoots([{claudeFolder:claude}])};
   const run=async version=>{
@@ -220,9 +220,10 @@ test('a newer reader shrinks a day only while every log folder that fed it remai
     } finally {store.close();}
   };
   assert.deepEqual(await run(0),{'2026-10-01':2,'2026-10-15':150,'2026-10-20':500});
-  // A project folder deleted out of order: its day is after the edge, but it no longer has all its logs.
-  await rm(path.join(claude,'projects','beta'),{recursive:true});
-  // A newer reader counts less on a day whose only folder is still there.
+  // One session file deleted out of order, in a folder that is still there: its day is after the edge, but it
+  // no longer has all its logs.
+  await rm(path.join(claude,'projects','alpha','two.jsonl'));
+  // A newer reader counts less on a day whose only file is still there.
   await write('alpha','one.jsonl',reply('a','2026-10-15T15:00:00Z',usage(100,0))+reply('c','2026-10-20T15:00:00Z',usage(300,0)));
   assert.deepEqual(await run(1),{'2026-10-01':2,'2026-10-15':150,'2026-10-20':300});
   const db=new DatabaseSync(path.join(data,'private-history','tokens.sqlite'));
@@ -230,8 +231,29 @@ test('a newer reader shrinks a day only while every log folder that fed it remai
     const replaced=db.prepare('SELECT engine,date,total,version FROM token_days_replaced ORDER BY date').all().map(row=>({...row}));
     assert.deepEqual(replaced,[{engine:'claude',date:'2026-10-20',total:500,version:0}]);
     const text=db.prepare('SELECT group_concat(sources) AS text FROM token_days').get().text;
-    assert.ok(text && !text.includes('alpha') && !text.includes('projects'),'folders are kept only as hashes');
+    assert.ok(text && !text.includes('alpha') && !text.includes('one.jsonl'),'files are kept only as hashes');
   } finally {db.close();}
+}));
+
+test('a day fed by more session files than a row can list never shrinks',()=>withFolder(async folder=>{
+  const {SOURCES_CAP}=await import('../scripts/token-store.mjs');
+  assert.ok(Number.isSafeInteger(SOURCES_CAP) && SOURCES_CAP>0);
+  const day=(date,totalTokens)=>({date,inputTokens:totalTokens,cacheReadTokens:0,cacheCreationTokens:0,outputTokens:0,totalTokens,requestCount:1});
+  const ids=Array.from({length:SOURCES_CAP+1},(_,index)=>index.toString(16).padStart(12,'0'));
+  const fed=(date,list)=>({byDate:new Map([[date,new Set(list)]]),present:new Set(list)});
+  const oldestLogAt=Date.parse('2026-09-01T16:00:00Z');
+  const store=await openTokenStore(folder);
+  try {
+    keepTokenDays(store,'codex',[day('2026-10-02',800)],{version:0,sources:fed('2026-10-02',ids)});
+    assert.equal(store.prepare('SELECT sources FROM token_days').get().sources,null,'the list is Unknown past the cap');
+    // Every file is still there, but the row cannot show it, so the larger count stays.
+    assert.deepEqual(keepTokenDays(store,'codex',[day('2026-10-02',300)],{version:1,oldestLogAt,sources:fed('2026-10-02',ids)}).map(row=>row.totalTokens),[800]);
+    // At the cap the list is kept, compactly, and the day heals.
+    keepTokenDays(store,'codex',[day('2026-10-03',800)],{version:0,sources:fed('2026-10-03',ids.slice(1))});
+    const saved=store.prepare("SELECT sources,length(sources) AS size FROM token_days WHERE date='2026-10-03'").get();
+    assert.ok(saved.sources!==null && saved.size<=13*SOURCES_CAP,'ids are stored compactly');
+    assert.deepEqual(keepTokenDays(store,'codex',[day('2026-10-03',300)],{version:1,oldestLogAt,sources:fed('2026-10-03',ids.slice(1))}).map(row=>row.totalTokens),[800,300]);
+  } finally {store.close();}
 }));
 
 test('opening an old store adds its new columns once, even when several processes open it at the same moment',()=>withFolder(async folder=>{

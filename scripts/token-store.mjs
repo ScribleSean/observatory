@@ -40,7 +40,7 @@ export async function openTokenStore(dataFolder) {
   db.exec(REPLACED);
   // A store from before days carried their reader version holds days from version 0.
   ensureColumn(db,'token_days','version INTEGER NOT NULL DEFAULT 0');
-  // The hashed log folders that fed a day. A day saved before they were kept has none, so it is never shrunk.
+  // The hashed session files that fed a day. A day saved before they were kept has none, so it is never shrunk.
   ensureColumn(db,'token_days','sources TEXT');
   return db;
 }
@@ -111,19 +111,25 @@ const localDate=new Intl.DateTimeFormat('en-CA',{timeZone:TIME_ZONE,year:'numeri
 // over-counted heals, but only when that day has all of its logs:
 // - it is after the date of the oldest log still on disk (oldestLogAt, in ms), since a tool's cleanup deletes
 //   the oldest logs first, and
-// - every log folder that fed it is still there (sources: byDate, the hashed folders that fed each date, and
-//   present, those that hold logs now), since a folder or a whole root can go out of order.
+// - every session file that fed it is still there (sources: byDate, the hashed files that fed each date, and
+//   present, those on disk now), since a file, a folder or a whole root can go out of order.
+// A day's file ids are kept comma separated. A day fed by more than SOURCES_CAP files keeps none, so it never
+// shrinks, which keeps the row small.
 // The row a heal replaces is kept in token_days_replaced. An older reader never replaces a newer one's day.
 // Returns every saved day for the engine, oldest first.
+// The most session files a saved day lists, 12 hex characters each (scripts/token-roots.mjs), about 52 kB.
+export const SOURCES_CAP=4000;
+const FILE_ID=/^[0-9a-f]{12}$/;
+
 export function keepTokenDays(db,engine,days,{version=READER_VERSIONS[engine],oldestLogAt=null,sources=null}={}) {
   if(!ENGINES.includes(engine))throw Error('Unknown token engine');
   const saved=db.prepare('SELECT total,version,day,sources FROM token_days WHERE engine=? AND date=?');
   const write=db.prepare('INSERT OR REPLACE INTO token_days (engine,date,total,day,version,sources) VALUES (?,?,?,?,?,?)');
   const keep=db.prepare('INSERT OR REPLACE INTO token_days_replaced (engine,date,total,day,version,sources,replaced_at) VALUES (?,?,?,?,?,?,?)');
   const edge=Number.isFinite(oldestLogAt)?localDate.format(new Date(oldestLogAt)):null;
-  const folders=text=>{
-    try {const list=JSON.parse(text);return Array.isArray(list) && list.every(id=>typeof id==='string')?list:null;}
-    catch {return null;}
+  const fileIds=text=>{
+    const list=text===''?[]:text.split(',');
+    return list.length<=SOURCES_CAP && list.every(id=>FILE_ID.test(id))?list:null;
   };
   const fed=date=>sources?.byDate?.get(date) ?? new Set();
   const present=sources?.present ?? null;
@@ -133,15 +139,16 @@ export function keepTokenDays(db,engine,days,{version=READER_VERSIONS[engine],ol
       if(!date(day?.date) || !Number.isSafeInteger(day.totalTokens) || day.totalTokens<0)continue;
       const prior=saved.get(engine,day.date);
       if(prior && prior.version>version)continue;
-      const before=prior && typeof prior.sources==='string'?folders(prior.sources):null;
+      const before=prior && typeof prior.sources==='string'?fileIds(prior.sources):null;
       if(prior && prior.total>day.totalTokens) {
         const whole=prior.version<version && edge!==null && day.date>edge && before!==null && present!==null && before.every(id=>present.has(id));
         if(!whole)continue;
         keep.run(engine,day.date,prior.total,prior.day,prior.version,prior.sources,new Date().toISOString());
       }
-      // The folders that fed the day so far stay with it. Unknown folders, now or before, leave it unknown.
-      const after=present===null || (prior && before===null)?null:[...new Set([...(before ?? []),...fed(day.date)])].sort((a,b)=>a.localeCompare(b));
-      write.run(engine,day.date,day.totalTokens,JSON.stringify(unpriced(day)),version,after===null?null:JSON.stringify(after));
+      // The files that fed the day so far stay with it. Unknown files, now or before, or too many, leave it unknown.
+      const known=present===null || (prior && before===null)?null:[...new Set([...(before ?? []),...fed(day.date)])];
+      const after=known===null || known.length>SOURCES_CAP || !known.every(id=>FILE_ID.test(id))?null:known.sort((a,b)=>a.localeCompare(b)).join(',');
+      write.run(engine,day.date,day.totalTokens,JSON.stringify(unpriced(day)),version,after);
     }
     db.exec('COMMIT');
   } catch(error) {db.exec('ROLLBACK');throw error;}
