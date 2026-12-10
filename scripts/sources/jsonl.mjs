@@ -55,6 +55,9 @@ export async function readLines(file,{offset=0,keep=[],maxLineBytes=MAX_LINE_BYT
         if(head!==null) {
           if(big)big(head+Buffer.concat([...parts,piece]).subarray(-EDGE).toString('utf8'));
           head=null;
+        } else if(partBytes+piece.length>maxLineBytes) {
+          // Over the cap in the chunk that ends it: skipped like any other long line.
+          if(big) {const line=Buffer.concat([...parts,piece]);big(line.subarray(0,EDGE).toString('utf8')+line.subarray(-EDGE).toString('utf8'));}
         } else finish(parts.length?Buffer.concat([...parts,piece]):piece);
         parts=[];partBytes=0;
         done=chunkStart+end+1;
@@ -123,6 +126,9 @@ async function readCompressed(file,{keep,maxLineBytes,big,maxBytes,raw},each) {
         if(head!==null) {
           if(big)big(head+Buffer.concat([...parts,piece]).subarray(-EDGE).toString('utf8'));
           head=null;
+        } else if(partBytes+piece.length>maxLineBytes) {
+          // Over the cap in the chunk that ends it: skipped like any other long line.
+          if(big) {const line=Buffer.concat([...parts,piece]);big(line.subarray(0,EDGE).toString('utf8')+line.subarray(-EDGE).toString('utf8'));}
         } else finish(parts.length?Buffer.concat([...parts,piece]):piece);
         parts=[];partBytes=0;start=end+1;
       }
@@ -137,5 +143,6 @@ async function readCompressed(file,{keep,maxLineBytes,big,maxBytes,raw},each) {
   } finally {source.destroy();inflate.destroy();}
   // A compressed file is finished, so a last line without a newline counts when it is whole JSON.
   if(head===null && parts.length)finish(Buffer.concat(parts));
+  else if(head!==null && big)big(head+Buffer.concat(parts).subarray(-EDGE).toString('utf8'));
   return {offset:size,size};
 }

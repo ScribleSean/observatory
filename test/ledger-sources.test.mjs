@@ -473,3 +473,20 @@ test('a last line without a newline is read on a later collection even when the 
     assert.deepEqual((await parse(status.mtimeMs+120000)).seen,[1,2],'and then it is not read again');
   });
 });
+
+test('a line over the cap is never parsed, even when it ends in the chunk that takes it over',{skip:!zstd&&'this Node has no zstd'},async()=>{
+  const {zstdCompressSync}=await import('node:zlib');
+  await withFolder(async folder=>{
+    const long=JSON.stringify({n:2,pad:'x'.repeat(2000)});
+    const text=[JSON.stringify({n:1}),long,JSON.stringify({n:3}),JSON.stringify({n:4,pad:'y'.repeat(3000)})].join('\n');
+    const plain=path.join(folder,'a.jsonl'),packed=path.join(folder,'b.jsonl.zst');
+    await writeFile(plain,`${text}\n`);
+    await writeFile(packed,zstdCompressSync(Buffer.from(text)));
+    for(const file of [plain,packed]) {
+      const seen=[],bigs=[];
+      await readLines(file,{maxLineBytes:1000,big:edge=>bigs.push(edge.length),final:true},event=>seen.push(event.n));
+      assert.deepEqual(seen,[1,3],file.endsWith('.zst')?'compressed':'plain');
+      assert.equal(bigs.length,2,'each long line goes to big, the last one too');
+    }
+  });
+});
