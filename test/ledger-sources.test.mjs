@@ -530,3 +530,71 @@ test('Codex: a running total logged just before the first ledger record of its t
     assert.equal(requests.find(request=>request.values[1]===300).speed,'fast');
   });
 });
+
+test('Codex: a rollout in both sessions and archived_sessions counts once, from the larger copy',async()=>{
+  await withFolder(async home=>{
+    const repo=path.join(home,'code','meadow');
+    await mkdir(path.join(repo,'.git'),{recursive:true});
+    const parent='77777777-7777-4777-8777-777777777777',child='88888888-8888-4888-8888-888888888888';
+    const patch=(at,id)=>[
+      {type:'response_item',timestamp:iso(at),payload:{type:'custom_tool_call',name:'apply_patch',call_id:id,input:'*** Begin Patch\n*** Update File: src/a.js\n@@\n-a\n+b\n*** End Patch'}},
+      {type:'response_item',timestamp:iso(at),payload:{type:'custom_tool_call_output',call_id:id,output:'Success'}}];
+    const failing=(at,id)=>[
+      {type:'response_item',timestamp:iso(at),payload:{type:'function_call',name:'exec_command',call_id:id,arguments:JSON.stringify({cmd:'cat missing.txt'})}},
+      {type:'response_item',timestamp:iso(at),payload:{type:'function_call_output',call_id:id,output:'Process exited with code 1'}}];
+    const parentEvents=[
+      {type:'session_meta',timestamp:iso(T),payload:{id:parent,cwd:repo,source:'cli'}},
+      {type:'turn_context',timestamp:iso(T),payload:{model:'gpt-6-sol',cwd:repo}},
+      ...patch(T+MIN,'p1'),...failing(T+MIN+1000,'f1'),...failing(T+MIN+2000,'f2'),
+      codexToken(T+2*MIN,[1000,800,50],[1000,800,50]),
+      {type:'event_msg',timestamp:iso(T+2*MIN),payload:{type:'task_complete'}},
+    ];
+    const childEvents=[
+      {type:'session_meta',timestamp:iso(T+MIN),payload:{id:child,parent_thread_id:parent,cwd:repo,agent_role:'reviewer'}},
+      {type:'turn_context',timestamp:iso(T+MIN),payload:{model:'gpt-6-luna',cwd:repo}},
+      codexToken(T+90000,[200,0,20],[200,0,20]),
+    ];
+    // The archived parent is the larger copy: it holds one more request than the one left in sessions.
+    const parentFile=await writeCodex(home,parent,parentEvents);
+    const childFile=await writeCodex(home,child,childEvents);
+    const archive=path.join(home,'.codex','archived_sessions');
+    await mkdir(archive,{recursive:true});
+    await writeFile(path.join(archive,path.basename(parentFile)),jsonl([...parentEvents,codexToken(T+3*MIN,[1500,1100,80],[500,300,30])]));
+    await writeFile(path.join(archive,path.basename(childFile)),jsonl(childEvents));
+    const [session]=codexOf(await read(home)).sessions;
+    assert.equal(session.requests.length,3,'two parent requests from the larger copy and the subagent request');
+    assert.deepEqual(session.agents,[{key:child,kind:'review'}]);
+    assert.equal(session.writes.length,1);
+    assert.deepEqual(session.runs.map(run=>run.count),[2]);
+  });
+});
+
+test('Codex: lines an older fork copied from its parent count only in the parent',async()=>{
+  await withFolder(async home=>{
+    const repo=path.join(home,'code','meadow');
+    await mkdir(path.join(repo,'.git'),{recursive:true});
+    const parent='99999999-9999-4999-8999-999999999999',fork='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const copied=[
+      {type:'session_meta',timestamp:iso(T),payload:{id:parent,cwd:repo,source:'cli'}},
+      {type:'turn_context',timestamp:iso(T),payload:{model:'gpt-6-sol',cwd:repo}},
+      {type:'event_msg',timestamp:iso(T),payload:{type:'user_message',message:'Mow the meadow'}},
+      {type:'response_item',timestamp:iso(T+MIN),payload:{type:'custom_tool_call',name:'apply_patch',call_id:'p1',input:'*** Begin Patch\n*** Update File: src/a.js\n@@\n-a\n+b\n*** End Patch'}},
+      {type:'response_item',timestamp:iso(T+MIN),payload:{type:'custom_tool_call_output',call_id:'p1',output:'Success'}},
+      codexToken(T+2*MIN,[1000,800,50],[1000,800,50]),
+    ];
+    await writeCodex(home,parent,copied);
+    await writeCodex(home,fork,[
+      {type:'session_meta',timestamp:iso(T+5*MIN),payload:{id:fork,cwd:repo,source:'cli',forked_from_id:parent}},
+      ...copied,
+      {type:'turn_context',timestamp:iso(T+6*MIN),payload:{model:'gpt-6-sol',cwd:repo}},
+      codexToken(T+7*MIN,[1100,800,60],[100,0,10]),
+    ]);
+    const sessions=codexOf(await read(home)).sessions;
+    const forkRow=sessions.find(session=>session.id===fork),parentRow=sessions.find(session=>session.id===parent);
+    assert.equal(parentRow.writes.length,1);
+    assert.equal(forkRow.writes.length,0,'the copied patch is the parent\'s');
+    assert.deepEqual(forkRow.typed,[],'the copied prompt is the parent\'s');
+    assert.deepEqual(forkRow.requests.map(request=>request.values),[[100,0,0,10]]);
+    assert.equal(forkRow.first,T+6*MIN,'the fork starts when its own lines do');
+  });
+});
