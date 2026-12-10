@@ -82,6 +82,14 @@ test('an unread day and an unpriced model share one lower bound', () => {
   assert.deepEqual(num.atLeast, { value: 7, text: 'at least $7.00, 1 day not read on Studio, 1.2M tokens on unpriced models' });
 });
 
+test('a computer and a tool whose spend is Unknown only because a model has no price show their priced part', () => {
+  const num = spend(world(priced({ '2026-11-18': unpricedDay('2026-11-18', 5, 1200000) })), 'week');
+  assert.deepEqual(num.breakdowns.device.find(part => part.key === 'Mac'), { key: 'Mac', label: 'Studio', value: null, text: 'at least $9.00', share: null, atLeast: 9 });
+  assert.deepEqual(num.breakdowns.tool.find(part => part.key === 'claude'), { key: 'claude', label: 'Claude Code', value: null, text: 'at least $9.00', share: null, atLeast: 9 });
+  const other = spend(world(priced({ '2026-11-18': day('2026-11-18', null, [model('claude-opus-5-5', null)]) })), 'week');
+  assert.equal(other.breakdowns.device.find(part => part.key === 'Mac').atLeast, null, 'Unknown for another reason has no bound');
+});
+
 test('an unpriced token count that is not known reads Unknown, never 0', () => {
   const num = spend(world(priced({ '2026-11-17': unpricedDay('2026-11-17', 5, 40), '2026-11-18': unpricedDay('2026-11-18', 3, null) })), 'week');
   assert.deepEqual(num.atLeast, { value: 10, text: 'at least $10, Unknown tokens on unpriced models' });
