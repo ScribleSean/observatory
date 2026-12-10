@@ -4,6 +4,7 @@
 // at that offset. A file with the same size, time and id is not opened. One that grew (transcripts are
 // append-only) is read from the offset when the fingerprint still matches. Anything else is read again
 // from the start. The cache lives in the private data folder, which only this user can read.
+import {existsSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import {writeJsonAtomic} from '../../lib/atomic-file.mjs';
 
@@ -39,8 +40,9 @@ export function parseCache(raw,version) {
     get:key=>{used.add(key);return extra.get(key);},
     set:(key,value)=>{used.add(key);extra.set(key,value);},
     stats:()=>({hits,resumed,read}),
-    // Only files seen in this collection are kept, so entries for deleted or old files fall away.
-    toJSON:()=>({version,files:Object.fromEntries([...files].filter(([file])=>touched.has(file))),
+    // Files seen in this collection are kept, and so are files an earlier collection read that still exist, so a
+    // read spread over several collections keeps its work. Entries for deleted files fall away.
+    toJSON:()=>({version,files:Object.fromEntries([...files].filter(([file])=>touched.has(file) || existsSync(file))),
       extra:Object.fromEntries([...extra].filter(([key])=>used.has(key)))}),
   };
 }

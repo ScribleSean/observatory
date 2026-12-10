@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdir,writeFile,appendFile,readFile} from 'node:fs/promises';
+import {mkdir,writeFile,appendFile,readFile,rm} from 'node:fs/promises';
 import {realpathSync} from 'node:fs';
 import path from 'node:path';
 import {withFolder} from './helpers.mjs';
@@ -154,6 +154,26 @@ test('the parse cache survives a save and drops files no longer seen',async()=>{
     assert.deepEqual(Object.keys(JSON.parse(await readFile(file,'utf8')).files),['/a.jsonl']);
     const other=await openParseCache(file,'v2');
     assert.equal(other.lookup('/a.jsonl',{size:10,mtimeMs:5}),null,'a new state version starts over');
+  });
+});
+
+test('the parse cache keeps a file another collection read while the file still exists, and drops it once it is gone',async()=>{
+  await withFolder(async folder=>{
+    const file=path.join(folder,'cache.json');
+    const a=path.join(folder,'a.jsonl'),b=path.join(folder,'b.jsonl');
+    await writeFile(a,'{}\n');await writeFile(b,'{}\n');
+    // A backfill spread over two collections: the first read a, the second stopped early after reading b.
+    const first=await openParseCache(file,'v1');
+    first.store(a,{size:3,mtimeMs:5,offset:3,state:{n:1}});
+    await first.save();
+    const second=await openParseCache(file,'v1');
+    second.store(b,{size:3,mtimeMs:5,offset:3,state:{n:2}});
+    await second.save();
+    const third=await openParseCache(file,'v1');
+    assert.equal(third.lookup(a,{size:3,mtimeMs:5}).state.n,1,'what the first collection read is not read again');
+    await rm(b);
+    await third.save();
+    assert.deepEqual(Object.keys(JSON.parse(await readFile(file,'utf8')).files),[a]);
   });
 });
 
