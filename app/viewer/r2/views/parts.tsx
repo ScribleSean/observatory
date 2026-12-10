@@ -168,7 +168,9 @@ export function BarList({ items, format, accent = false, limit = 0, max, shares 
 /** Breakdown parts from a Num as bars. */
 export const partBars = (parts: Part[] | undefined): Bar[] => (parts ?? []).map(part => ({ key: part.key, label: part.label, value: part.value }));
 
-export type Column = { key: string; label: string; brief?: string; value: number | null; full: string; now?: boolean; future?: boolean; partial?: boolean; n?: number };
+export type Column = { key: string; label: string; brief?: string; value: number | null; full: string; now?: boolean; future?: boolean; partial?: boolean; n?: number;
+  /** With a null value that is Unknown only because a model has no price: the priced part and the words for it (lib/view-r2.mjs Num.atLeast). */
+  atLeast?: { value: number; text: string } };
 
 /** The bar plot's drawing box before the plot is measured, as on the server. After that it is the plot's size in px. */
 export const PLOT = { width: 1000, height: 100 } as const;
@@ -248,6 +250,8 @@ export const timeAxis: Axis = {
 
 export type PlotColumn = {
   key: string; segments: Segment[] | null; future?: boolean; title?: string; peak?: boolean;
+  /** The segments are a lower bound: the column was read, and its value is Unknown only because a model has no price. */
+  atLeast?: boolean;
   /** The value over the column. Every column may carry one: the plot shows them all when they fit, else the peak's only. */
   label?: string;
   /** A column that opens something is a button. */
@@ -282,8 +286,10 @@ function useSize<T extends Element>() {
  * Every plot has the same parts. The baseline is the plot's bottom edge, and every bar stands on it. With `axis`
  * the plot has a value scale: a rule across the plot at each tick and the tick's value in a `.ticks` column drawn
  * before the plot (a BarChart lines these columns up across its bands). An Unknown column is a dashed outline
- * (`unknownHeight` percent of the plot tall), never a bar of 0, and says Unknown over it when the labels fit. A
- * column after today draws nothing. Value labels show on every column when the widest fits its column, else on
+ * (`unknownHeight` percent of the plot tall), never a bar of 0, and says Unknown over it when the labels fit. An
+ * `atLeast` column is a bar at its lower bound with a lighter fill and a dashed edge, and a short stub of the same
+ * mark when the bound is 0, so a day that was read never looks like a day with no spend. A column after today
+ * draws nothing. Value labels show on every column when the widest fits its column, else on
  * the peak only.
  */
 export function BarPlot({ columns, max, className = 'spend', unknownHeight = 14, axis, unknownLabel = true }: {
@@ -312,6 +318,8 @@ export function BarPlot({ columns, max, className = 'spend', unknownHeight = 14,
   const isUnknown = (column: PlotColumn) => column.segments === null && !column.future;
   // An Unknown mark is tall enough to see in a short plot.
   const unknownTall = Math.min(height, Math.max(height * unknownHeight / 100, size ? 10 : 0));
+  const stubTall = size ? 4 : height * 0.03;
+  const isStub = (column: PlotColumn, index: number) => Boolean(column.atLeast) && !column.future && column.segments !== null && bars[index].length === 0;
   const labelOf = (column: PlotColumn) => column.future ? '' : isUnknown(column) ? unknownLabel ? UNKNOWN : '' : column.label ?? '';
   // Every label when the widest fits a column (12 columns or fewer before the plot is measured), else the peak's only.
   const widest = Math.max(...columns.map(column => labelOf(column).length), 0);
@@ -331,14 +339,15 @@ export function BarPlot({ columns, max, className = 'spend', unknownHeight = 14,
         <svg ref={ref} className="bars" viewBox={`0 0 ${n(width)} ${n(height)}`} preserveAspectRatio="none" aria-hidden="true" data-max={top}>
           {columns.map((column, index) => isUnknown(column)
             ? <rect key={column.key} className="unk outline" x={n(index * slot + (slot - barWidth) / 2)} y={n(height - unknownTall)} width={n(barWidth)} height={n(unknownTall)} />
-            : <g key={column.key} className={[column.className, hovered === column.key ? 'on' : ''].filter(Boolean).join(' ') || undefined}
+            : <g key={column.key} className={[column.atLeast ? 'least' : '', column.className, hovered === column.key ? 'on' : ''].filter(Boolean).join(' ') || undefined}
                 data-value={column.future ? undefined : (column.segments ?? []).reduce((sum, part) => sum + part.value, 0)}>
                 {bars[index].map((bar, part) => <path key={part} className={`bar ${bar.className}`} d={barPath(bar, part === bars[index].length - 1 ? rx : 0, part === bars[index].length - 1 ? ry : 0)} />)}
+                {isStub(column, index) && <path className={`bar ${column.segments?.[0]?.className ?? 'grey'}`} d={barPath({ x: index * slot + (slot - barWidth) / 2, y: height - stubTall, width: barWidth, height: stubTall, className: '' }, rx, ry)} />}
               </g>)}
         </svg>
         <div className="hits" ref={hits}>
           {columns.map((column, index) => {
-            const reach = bars[index].length ? height - Math.min(...bars[index].map(bar => bar.y)) : isUnknown(column) ? unknownTall : 0;
+            const reach = bars[index].length ? height - Math.min(...bars[index].map(bar => bar.y)) : isUnknown(column) ? unknownTall : isStub(column, index) ? stubTall : 0;
             const text = allFit || column.peak ? labelOf(column) : '';
             const body = text ? <em className={column.peak ? 'peak' : undefined} style={{ bottom: `${n(100 * reach / height)}%` }}>{text}</em> : null;
             const name = `col${column.future || !column.button ? ' empty' : ''}${column.className ? ` ${column.className}` : ''}`;
@@ -445,10 +454,11 @@ export type Band = {
  * A bar chart: one or more bands that share their columns and one row of labels under the last. The bands sit in
  * one grid, so every band's plot has the same left and right edge, every scale is right-aligned in one column that
  * is as wide as the widest value, and each label is centred under its column in every band. The first band takes
- * the spare height. The foot holds the reading line and, when a column is Unknown, what its mark means.
+ * the spare height. The foot holds the reading line and, when a column is Unknown or a lower bound, what its mark means.
  */
 export function BarChart({ bands, labels, steps, read }: { bands: Band[]; labels: XLabel[]; steps?: number[]; read?: ReactNode }) {
   const anyUnknown = bands.some(band => band.columns.some(column => column.segments === null && !column.future));
+  const anyAtLeast = bands.some(band => band.columns.some(column => column.atLeast && column.segments !== null && !column.future));
   const rows = bands.map((band, index) => `${band.caption !== undefined ? 'auto ' : ''}${index === 0 ? 'minmax(min-content,1fr)' : 'auto'}`).join(' ');
   return (
     <div className="chart" style={{ gridTemplateRows: `${rows} auto auto` }}>
@@ -460,14 +470,19 @@ export function BarChart({ bands, labels, steps, read }: { bands: Band[]; labels
         </Fragment>
       ))}
       <XAxis labels={labels} steps={steps} />
-      {(read !== undefined || anyUnknown) && <div className="read"><span>{read}</span>
-        {anyUnknown && <span className="lg"><span><i className="unkkey" />{UNKNOWN}, not read</span></span>}</div>}
+      {(read !== undefined || anyUnknown || anyAtLeast) && <div className="read"><span>{read}</span>
+        {(anyUnknown || anyAtLeast) && <span className="lg">
+          {anyAtLeast && <span><i className="leastkey" />At least, a model has no price</span>}
+          {anyUnknown && <span><i className="unkkey" />{UNKNOWN}, not read</span>}</span>}</div>}
     </div>
   );
 }
 
 /** The strides for a period's labels: a month keeps the 1st and every 5th or 10th day. */
 export const labelSteps = (unit: PeriodLike['unit']) => unit === 'month' ? [1, 5, 10] : undefined;
+
+/** A lower bound in the words the headline uses. A bound of 0 has no "at least", so it says Unknown first. */
+export const leastText = (atLeast: { value: number; text: string }) => atLeast.value > 0 ? atLeast.text : `${UNKNOWN}, ${atLeast.text}`;
 
 /** Columns of one series, grey unless `className` says otherwise, with a value scale and the value over each column. */
 export function Columns({ columns, format, noun = 'numbers', drill = null, onOpen, className, axis, steps }: {
@@ -477,11 +492,12 @@ export function Columns({ columns, format, noun = 'numbers', drill = null, onOpe
 }) {
   const [shown, setShown] = useState<string | null>(null);
   const opens = drill !== null && onOpen !== undefined ? drill : null;
-  const tip = (column: Column) => `${column.full}: ${format(column.value)}`;
+  const drawn = (column: Column) => column.value ?? column.atLeast?.value ?? null;
+  const tip = (column: Column) => `${column.full}: ${column.value === null && column.atLeast ? leastText(column.atLeast) : format(column.value)}`;
   const picked = columns.find(column => column.key === shown && !column.future);
   // zero-ok: column height scale only
-  const top = Math.max(...columns.map(column => column.value ?? 0), 0);
-  const peak = top > 0 ? columns.findIndex(column => column.value === top) : -1;
+  const top = Math.max(...columns.map(column => drawn(column) ?? 0), 0);
+  const peak = top > 0 ? columns.findIndex(column => drawn(column) === top) : -1;
   return (
     <BarChart steps={steps} read={picked
       ? <span style={{ color: 'var(--text)' }}><Either mouse={tip(picked)} touch={opens ? `${tip(picked)}. Tap again to open this ${opens}.` : tip(picked)} /></span>
@@ -489,8 +505,9 @@ export function Columns({ columns, format, noun = 'numbers', drill = null, onOpe
       key: 'values', axis: axis ?? { format: value => format(value) }, className: 'spend',
       columns: columns.map((column, index) => ({
         key: column.key, future: column.future, peak: index === peak,
-        segments: column.value === null ? null : [{ value: column.value, className: className ?? 'grey' }],
-        label: column.value ? format(column.value) : undefined,
+        segments: drawn(column) === null ? null : [{ value: drawn(column)!, className: className ?? 'grey' }],
+        atLeast: column.value === null && column.atLeast !== undefined,
+        label: column.value ? format(column.value) : column.atLeast?.value ? `${format(column.atLeast.value)}+` : undefined,
         ...(column.future ? {} : {
           hover: { onEnter: () => setShown(column.key), onLeave: () => setShown(null) },
           ...(opens && onOpen ? { button: { onClick: () => onOpen(column.key), ariaLabel: `${tip(column)}. Open this ${opens}.` } } : { title: tip(column) }),

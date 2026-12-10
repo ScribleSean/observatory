@@ -373,3 +373,65 @@ test('the Overview spend and commit bars stack from the baseline, each segment i
   }
   for(const column of plots[1]){let base=100;for(const bar of column){near(bar.y+bar.h,base,'a commit segment sits on the one below');base=bar.y;}}
 });
+
+// The spend plot of the Overview for an address: its columns, its hit layer and the chart's foot.
+const spendChart=(search,snapshot=combined)=>{
+  const page=render({initialSearch:search,snapshot}),start=page.indexOf('Spend and what landed'),html=page.slice(start,page.indexOf('</section>',start));
+  const plot=html.slice(html.indexOf('<svg class="bars"'),html.indexOf('</svg>'));
+  return {html,plot,columns:barPlots(html)[0],labels:[...html.matchAll(/aria-label="([^"]*)"/g)].map(match=>match[1]),foot:text(html.slice(html.indexOf('class="read"')))};
+};
+const LEAST_KEY='At least, a model has no price',UNREAD_KEY='Unknown, not read';
+
+test('a day that is Unknown only because a model has no price draws its priced part as an "at least" bar',()=>{
+  // Lab ran an unpriced model on Nov 6, 7 and 8. With two of them priced again, the week has one such day.
+  const priced=day=>{const rest={...day,apiUsd:day.apiUsdAtLeast};delete rest.apiUsdAtLeast;delete rest.unpricedTokens;return rest;};
+  const one={...combined,view:{...combined.view,ledgerHistory:combined.view.ledgerHistory.map(row=>({...row,
+    days:row.days.map(day=>day.apiUsdAtLeast!==undefined && day.date!=='2026-11-08'?priced(day):day)}))}};
+  const search='?devices=Linux&unit=week&anchor=2026-11-08';
+  const scope=data.scopeFromSearch(search,data.defaultScope(one,{now}));
+  const overview=data.buildOverview(one,scope,{now}),point=overview.chart.find(each=>each.date==='2026-11-08');
+  assert.equal(point.spend.value,null,'the day stays Unknown');
+  assert.match(point.spend.atLeast.text,/^at least \$[\d,.]+, [\d.]+[KM]? tokens on unpriced models$/);
+  const chart=spendChart(search,one);
+  clean(chart.html);
+  assert.equal(chart.columns.length,7);
+  assert.ok(!chart.plot.includes('class="unk outline"'),'a day that was read is not the Unknown mark');
+  assert.equal((chart.plot.match(/<g class="least"/g) ?? []).length,1,'one column is marked');
+  const most=Math.max(...overview.chart.map(each=>each.spend.value ?? each.spend.atLeast?.value ?? 0));
+  const bar=chart.columns[6][0];
+  assert.ok(Math.abs(bar.height-100*point.spend.atLeast.value/most)<0.6,'the bar stands at the lower bound');
+  // The reading line and the bar's name say it in the headline's words.
+  assert.ok(chart.labels.some(label=>label.startsWith(`Sun Nov 8: ${point.spend.atLeast.text}, `)),chart.labels.join(' | '));
+  assert.ok(chart.foot.includes(LEAST_KEY),'the legend names the mark');
+  assert.ok(!chart.foot.includes(UNREAD_KEY),'no day is unread, so the legend has no Unknown mark');
+});
+
+test('the "at least" legend entry shows only with such a bar, and "Unknown, not read" only with an unread day',()=>{
+  const none=spendChart('?unit=week');
+  assert.ok(!none.foot.includes(LEAST_KEY) && !none.foot.includes(UNREAD_KEY),'a week with neither has neither entry');
+  // The month has Lab's three unpriced days and the day Tower could not be read.
+  const month=spendChart('?unit=month');
+  assert.equal((month.plot.match(/<g class="least"/g) ?? []).length,3);
+  assert.equal((month.plot.match(/class="unk outline"/g) ?? []).length,1);
+  assert.ok(month.foot.includes(LEAST_KEY) && month.foot.includes(UNREAD_KEY));
+});
+
+test('a bucket with an unread day and an unpriced day stays the Unknown mark, and a bucket of read days sums to "at least"',()=>{
+  // November has both across all computers: Tower's unread day and Lab's unpriced days.
+  const mixed=spendChart('?unit=year');
+  const november=data.bucketDates(data.buildOverview(combined,data.scopeFromSearch('?unit=year',data.defaultScope(combined,{now})),{now}).frame.period).indexOf('2026-11-01');
+  assert.ok(november>=0);
+  assert.equal(mixed.columns[november].length,0,'no bar');
+  assert.ok(mixed.plot.includes('class="unk outline"') && !mixed.plot.includes('<g class="least"'));
+  assert.ok(mixed.foot.includes(UNREAD_KEY) && !mixed.foot.includes(LEAST_KEY));
+  assert.ok(mixed.labels.some(label=>label.startsWith('Nov 2026: Unknown, a computer could not be read')),mixed.labels.join(' | '));
+  // On Lab alone every November day was read, so the month is the sum of its days' lower bounds.
+  const lab=spendChart('?devices=Linux&unit=year');
+  const scope=data.scopeFromSearch('?devices=Linux&unit=year',data.defaultScope(combined,{now}));
+  const point=data.buildOverview(combined,scope,{now}).chart.find(each=>each.date==='2026-11-01');
+  assert.equal(point.spend.value,null);
+  assert.equal((lab.plot.match(/<g class="least"/g) ?? []).length,1);
+  assert.ok(!lab.plot.includes('class="unk outline"') && lab.columns[november].length>0);
+  assert.ok(lab.labels.some(label=>label.startsWith(`Nov 2026: ${point.spend.atLeast.text}, `)),lab.labels.join(' | '));
+  assert.ok(lab.foot.includes(LEAST_KEY) && !lab.foot.includes(UNREAD_KEY));
+});

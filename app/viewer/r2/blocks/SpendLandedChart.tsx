@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BarChart, Either, barHint, bucketText, countAxis, drillUnit, labelSteps, moneyAxis, type PlotColumn, type Segment, type XLabel } from '../views/parts';
+import { BarChart, Either, barHint, bucketText, countAxis, drillUnit, labelSteps, leastText, moneyAxis, type PlotColumn, type Segment, type XLabel } from '../views/parts';
 import type { ComponentRenderProps } from '@json-render/react';
 import { HOST_TINTS, UNKNOWN, buildOverview, chartBuckets, count, dayLabel, patchScope, useR2, type DayPoint, type Period, type RangeUnit } from '../data';
 import type { Bucket } from '../../../../lib/scope.mjs';
@@ -26,35 +26,42 @@ export function SpendLandedChart({ element }: ComponentRenderProps<Props>) {
   const points = new Map(chart.map(point => [point.date, point]));
   const buckets = chartBuckets(period), dates = buckets.map(bucket => bucket.key);
   const byKey = new Map(buckets.map(bucket => [bucket.key, bucket]));
-  const mostSpend = Math.max(...chart.map(point => point.spend.value ?? 0), 0); // zero-ok: an Unknown bucket draws no bar and sets no scale
+  // A bucket that is Unknown only because a model has no price was read: its priced part is a lower bound, drawn as
+  // an "at least" bar. A bucket with a day that was not read has no such bound and stays the Unknown mark.
+  const least = (point: DayPoint) => point.spend.value === null && point.spend.atLeast?.unpriced ? point.spend.atLeast : null;
+  const drawn = (point: DayPoint) => point.spend.value ?? least(point)?.value ?? null;
+  const mostSpend = Math.max(...chart.map(point => drawn(point) ?? 0), 0); // zero-ok: an Unknown bucket draws no bar and sets no scale
   const mostCommits = Math.max(...chart.map(point => point.onMain.of ?? 0), 0); // zero-ok: an Unknown bucket draws no bar and sets no scale
-  const peak = mostSpend > 0 ? chart.find(point => point.spend.value === mostSpend)?.date : undefined;
-  const hosts = element.props.stack === 'device' ? [...new Set(chart.flatMap(point => (point.spend.breakdowns.device ?? []).filter(part => part.value).map(part => part.key)))] : [];
+  const peak = mostSpend > 0 ? chart.find(point => drawn(point) === mostSpend)?.date : undefined;
+  const hosts = element.props.stack === 'device' ? [...new Set(chart.flatMap(point => (point.spend.breakdowns.device ?? []).filter(part => part.value || (least(point) && part.atLeast)).map(part => part.key)))] : [];
   const stacked = hosts.length > 1;
   const names = new Map(chart.flatMap(point => (point.spend.breakdowns.device ?? []).map(part => [part.key, part.label] as const)));
   const drill = drillUnit(period.unit);
   const today = period.current ? period.last : null;
   const name = (date: string) => bucketName(period, byKey.get(date)!);
-  const tip = (point: DayPoint) => point.spend.value === null
-    ? `${name(point.date)}: ${UNKNOWN}, a computer could not be read`
-    : `${name(point.date)}: ${point.spend.text} spent, ${count(point.onMain.value)} of ${count(point.onMain.of)} commits on main`;
+  const commits = (point: DayPoint) => `${count(point.onMain.value)} of ${count(point.onMain.of)} commits on main`;
+  const tip = (point: DayPoint) => least(point) ? `${name(point.date)}: ${leastText(least(point)!)}, ${commits(point)}`
+    : point.spend.value === null ? `${name(point.date)}: ${UNKNOWN}, a computer could not be read`
+    : `${name(point.date)}: ${point.spend.text} spent, ${commits(point)}`;
   const open = (date: string) => { if (drill && points.has(date)) setScope({ ...scope, range: { unit: drill, anchor: date } }); };
   const shown = hover && points.get(hover);
   const labels = buckets.map(bucket => ({ ...bucketLabel(period, bucket), now: today !== null && bucket.dates.includes(today) }));
-  const columnOf = (date: string, segments: (point: DayPoint) => Segment[] | null, label?: (point: DayPoint) => string): PlotColumn => {
+  const columnOf = (date: string, segments: (point: DayPoint) => Segment[] | null, label?: (point: DayPoint) => string, atLeast?: (point: DayPoint) => boolean): PlotColumn => {
     const point = points.get(date);
     if (!point) return { key: date, segments: [], future: true };
     const hover = { onEnter: () => setHover(date), onLeave: () => setHover(null) };
     return {
-      key: date, segments: segments(point), label: label?.(point), peak: date === peak, hover,
+      key: date, segments: segments(point), label: label?.(point), peak: date === peak, hover, atLeast: atLeast?.(point),
       ...(drill ? { button: { onClick: () => open(date), ariaLabel: `${tip(point)}. Open this ${drill}.` } } : { title: tip(point) }),
     };
   };
   // A computer with no part in a bucket draws no segment.
-  const spendSegments = (point: DayPoint): Segment[] | null => point.spend.value === null ? null
-    : stacked ? hosts.map(host => ({ value: (point.spend.breakdowns.device ?? []).find(each => each.key === host)?.value ?? 0, className: HOST_TINTS[host] ?? 'mac' })) // zero-ok: a segment height, not a reading
-    : [{ value: point.spend.value, className: 'mac' }];
-  const spendLabel = (point: DayPoint) => point.spend.value !== null && point.spend.value >= 0.5 ? `$${count(point.spend.value)}` : '';
+  const partOf = (point: DayPoint, host: string) => { const part = (point.spend.breakdowns.device ?? []).find(each => each.key === host); return part?.value ?? (least(point) ? part?.atLeast : null) ?? 0; }; // zero-ok: a segment height, not a reading
+  const spendSegments = (point: DayPoint): Segment[] | null => drawn(point) === null ? null
+    : stacked ? hosts.map(host => ({ value: partOf(point, host), className: HOST_TINTS[host] ?? 'mac' }))
+    : [{ value: drawn(point)!, className: 'mac' }];
+  // A lower bound reads "$65+" over its bar.
+  const spendLabel = (point: DayPoint) => { const value = drawn(point); return value !== null && value >= 0.5 ? `$${count(value)}${least(point) ? '+' : ''}` : ''; };
   // Commits not read are Unknown, drawn as the Unknown mark, never as an empty column that reads as none.
   const commitSegments = (point: DayPoint): Segment[] | null => point.onMain.value === null || point.onMain.of === null ? null
     : [{ value: point.onMain.value, className: 'land' }, { value: point.onMain.of - point.onMain.value, className: 'churn' }];
@@ -69,7 +76,7 @@ export function SpendLandedChart({ element }: ComponentRenderProps<Props>) {
             ? <span style={{ color: 'var(--text)' }}><Either mouse={tip(shown)} touch={drill ? `${tip(shown)}. Tap again to open this ${drill}.` : tip(shown)} /></span>
             : <Either {...barHint(drill, 'numbers')} />}
           bands={[
-            { key: 'spend', caption: 'Spend', legend: spendKey, axis: moneyAxis, max: mostSpend, columns: dates.map(date => columnOf(date, spendSegments, spendLabel)) },
+            { key: 'spend', caption: 'Spend', legend: spendKey, axis: moneyAxis, max: mostSpend, columns: dates.map(date => columnOf(date, spendSegments, spendLabel, point => least(point) !== null)) },
             { key: 'commits', caption: 'Commits', axis: { ...countAxis, few: true }, max: mostCommits, unknownLabel: false, columns: dates.map(date => columnOf(date, commitSegments)),
               legend: [{ key: 'land', label: 'On main', color: 'var(--g0)' }, { key: 'churn', label: 'Not yet on main', color: 'var(--g3)' }] },
           ]} />

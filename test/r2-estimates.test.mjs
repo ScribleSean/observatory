@@ -46,7 +46,7 @@ test('a day the computer could not read is Unknown and the rest is offered as a 
   const num = spend(world(priced({ '2026-11-17': unread })), 'week');
   assert.equal(num.value, null);
   assert.equal(num.text, 'Unknown');
-  assert.deepEqual(num.atLeast, { value: 4, text: 'at least $4.00, 1 day not read on Studio' });
+  assert.deepEqual(num.atLeast, { value: 4, text: 'at least $4.00, 1 day not read on Studio', unpriced: false });
 });
 
 const mixed = () => world([day('2026-11-18', null, [model('claude-opus-5-5', 5), model('claude-sonnet-5-5', null)])]);
@@ -72,14 +72,14 @@ test('spend that is Unknown only because a model has no price offers the priced 
   const num = spend(world([unpricedDay('2026-11-18', 5, 1200000)]), 'day');
   assert.equal(num.value, null);
   assert.equal(num.text, 'Unknown');
-  assert.deepEqual(num.atLeast, { value: 5, text: 'at least $5.00, 1.2M tokens on unpriced models' });
+  assert.deepEqual(num.atLeast, { value: 5, text: 'at least $5.00, 1.2M tokens on unpriced models', unpriced: true });
 });
 
 test('an unread day and an unpriced model share one lower bound', () => {
   const unread = day('2026-11-17', null, [], { status: 'unavailable', tokens: { input: null, output: null, cacheRead: null, cacheWrite: null } });
   const num = spend(world(priced({ '2026-11-17': unread, '2026-11-18': unpricedDay('2026-11-18', 5, 1200000) })), 'week');
   assert.equal(num.value, null);
-  assert.deepEqual(num.atLeast, { value: 7, text: 'at least $7.00, 1 day not read on Studio, 1.2M tokens on unpriced models' });
+  assert.deepEqual(num.atLeast, { value: 7, text: 'at least $7.00, 1 day not read on Studio, 1.2M tokens on unpriced models', unpriced: false });
 });
 
 test('a computer and a tool whose spend is Unknown only because a model has no price show their priced part', () => {
@@ -92,7 +92,7 @@ test('a computer and a tool whose spend is Unknown only because a model has no p
 
 test('an unpriced token count that is not known reads Unknown, never 0', () => {
   const num = spend(world(priced({ '2026-11-17': unpricedDay('2026-11-17', 5, 40), '2026-11-18': unpricedDay('2026-11-18', 3, null) })), 'week');
-  assert.deepEqual(num.atLeast, { value: 10, text: 'at least $10, Unknown tokens on unpriced models' });
+  assert.deepEqual(num.atLeast, { value: 10, text: 'at least $10, Unknown tokens on unpriced models', unpriced: true });
   const missing = spend(world([unpricedDay('2026-11-18', 3)]), 'day');
   assert.equal(missing.atLeast.text, 'at least $3.00, Unknown tokens on unpriced models');
 });
@@ -100,7 +100,7 @@ test('an unpriced token count that is not known reads Unknown, never 0', () => {
 test('with nothing priced the text names the unpriced tokens and no dollar figure', () => {
   const num = spend(world([unpricedDay('2026-11-18', 0, 40)]), 'day');
   assert.equal(num.value, null);
-  assert.deepEqual(num.atLeast, { value: 0, text: '40 tokens on unpriced models' });
+  assert.deepEqual(num.atLeast, { value: 0, text: '40 tokens on unpriced models', unpriced: true });
 });
 
 test('a day Unknown for another reason leaves no lower bound, even next to an unpriced one', () => {
@@ -120,7 +120,7 @@ test('across computers the bound adds each computer\'s part and the sum stays no
   const num = v.metric(snapshot, 'spend', both, { now: NOW });
   assert.equal(num.value, null);
   assert.equal(num.sumLabel, 'not deduplicated');
-  assert.deepEqual(num.atLeast, { value: 14, text: 'at least $14, 1.5K tokens on unpriced models' });
+  assert.deepEqual(num.atLeast, { value: 14, text: 'at least $14, 1.5K tokens on unpriced models', unpriced: true });
   other.days[0] = day('2026-11-16', null, [model('claude-opus-5-5', null)]);
   assert.equal(v.metric(snapshot, 'spend', both, { now: NOW }).atLeast, null, 'a computer whose day has no bound leaves the sum with none');
 });

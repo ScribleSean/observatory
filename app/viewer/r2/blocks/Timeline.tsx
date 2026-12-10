@@ -23,8 +23,12 @@ export function Timeline({ element }: ComponentRenderProps<Props>) {
   const { period } = overview.frame;
   const read = series !== 'subagents' && (series !== 'grokRequests' || overview.grok !== null);
   const vm = read ? resolveBlock('Timeline', element.props, snapshot, scope, { now }) as TimelineVM : null;
-  const values = new Map((vm?.points ?? []).map(point => [point.date, (point.value as Num).value]));
-  const columns = bucketColumns(period, period.current ? period.last : '9999-12-31', bucket => values.has(bucket.key) ? values.get(bucket.key)! : null);
+  const nums = new Map((vm?.points ?? []).map(point => [point.date, point.value as Num]));
+  // A bucket that is Unknown only because a model has no price carries its priced part, drawn as an "at least" bar.
+  const columns = bucketColumns(period, period.current ? period.last : '9999-12-31', bucket => nums.get(bucket.key)?.value ?? null).map(column => {
+    const least = column.future ? null : nums.get(column.key)?.atLeast;
+    return column.value === null && least?.unpriced ? { ...column, atLeast: least } : column;
+  });
   return (
     <section className="blk">
       <div className="bh"><h3>{TITLES[series]}</h3><span className="fa">{period.label}</span></div>
