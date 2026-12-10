@@ -33,6 +33,7 @@ export function TokensBody({ vm, now, open }: TokensData) {
   const foot = vm.total.sumLabel && devices.length > 1
     ? <>{devices.map(part => `${part.label} ${part.text}`).join(', ')}. Summed across computers, {vm.total.sumLabel}.</>
     : unknownDevices.length ? <><span className="dot stale" />{names(unknownDevices)} could not be read for a day in this range.</> : undefined;
+  const drill = drillUnit(period.unit);
   const columns = dayColumns(period, new Map(vm.days.map(day => [day.date, day.tokens.value])), today);
   return (
     <div className="grid more">
@@ -41,7 +42,7 @@ export function TokensBody({ vm, now, open }: TokensData) {
         {period.unit === 'day'
           ? <Empty title="Kept per day" line="Tokens are recorded per day, so one day has no hourly chart. Pick Week or Month to see the days." />
           : <Columns columns={columns} format={tokens} axis={tokenAxis} steps={labelSteps(period.unit)} 
-              drill={drillUnit(period.unit)} onOpen={open && (key => open({ unit: drillUnit(period.unit)!, anchor: key }))} />}
+              drill={drill} onOpen={open && drill ? key => open({ unit: drill, anchor: key }) : undefined} />}
       </Block>
       <Block title="Spend by model" sub="API equivalent">
         <div className="bb"><BarList items={partBars(vm.spend.breakdowns.model)} format={money} accent limit={6} /></div>

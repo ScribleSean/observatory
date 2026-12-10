@@ -46,6 +46,7 @@ export function ScreenTimeBody({ vm, spend, config, now, open }: ScreenTimeData)
   const foot = footParts.length ? <>{stale.length > 0 && <span className="dot stale" />}{tracked.length < selected.length ? `${names(tracked.map(device => device.name))} only. ` : ''}{footParts.join('. ')}.</> : undefined;
   const today = dateIn(now, timeZone);
   const hourly = period.unit === 'day';
+  const drill = drillUnit(period.unit);
   const columns: Column[] = hourly
     ? (vm.hours ?? Array(24).fill(null)).map((value, hour) => ({ key: String(hour), label: hour === 0 ? '12a' : hour === 12 ? '12p' : hour < 12 ? `${hour}a` : `${hour - 12}p`, n: hour,
       value: vm.hours ? value : null, full: `${hour % 12 || 12} ${hour < 12 ? 'AM' : 'PM'}` }))
@@ -55,7 +56,7 @@ export function ScreenTimeBody({ vm, spend, config, now, open }: ScreenTimeData)
       <Strip cells={cells} foot={foot} four />
       <Block span={8} title="Hours at the screen" sub={`per ${bucketWord(period.unit)}, ${names(tracked.map(device => device.name))}`}>
         <Columns columns={columns} format={hours} axis={timeAxis} steps={hourly ? [1, 3, 6, 12] : labelSteps(period.unit)} noun={hourly ? 'minutes' : 'hours'}
-          drill={drillUnit(period.unit)} onOpen={open && (key => open({ unit: drillUnit(period.unit)!, anchor: key }))} />
+          drill={drill} onOpen={open && drill ? key => open({ unit: drill, anchor: key }) : undefined} />
       </Block>
       <Side><Block span={4} title="By kind of app" sub="share of screen time">
         <div className="bb kinds">{categories.length ? <BarList items={partBars(categories)} format={hours} /> : <div className="fa">Not tracked by kind of app on these computers.</div>}</div>

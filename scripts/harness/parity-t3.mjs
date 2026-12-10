@@ -8,6 +8,7 @@
 import {readFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import path from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {readLedgerSources} from '../sources/index.mjs';
 import {memoryCache} from '../sources/parse-cache.mjs';
 import {priced} from '../ledger.mjs';
@@ -110,4 +111,4 @@ async function main() {
   for(const row of result.largest)console.log(`  ${row.day} ${row.provider} ${row.model}: theirs ${row.theirs} ours ${row.ours} (${row.delta>0?'+':''}${row.delta})`);
 }
 
-if(import.meta.url===`file://${process.argv[1]}`)await main();
+if(process.argv[1] && import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href)await main();
