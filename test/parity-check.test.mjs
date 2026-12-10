@@ -163,3 +163,13 @@ test('the raw token counter reads compressed .jsonl.zst logs the same as plain o
   }
   assert.deepEqual(await count(),plain);
 }));
+
+test('the raw token counter splits a log into lines without making it one string',async()=>{
+  const {splitLines}=await import('../scripts/harness/raw-tokens.mjs');
+  assert.equal(typeof splitLines,'function');
+  const buffer=Buffer.from('{"a":1}\n\n{"b":"é"}\nlast');
+  // A decompressed log over about 512 MB cannot become one string, so the whole buffer must never be converted.
+  buffer.toString=()=>{throw Object.assign(Error('Cannot create a string that long'),{code:'ERR_STRING_TOO_LONG'});};
+  assert.deepEqual([...splitLines(buffer)],['{"a":1}','','{"b":"é"}','last']);
+  assert.deepEqual([...splitLines(Buffer.from('one\n'))],['one','']);
+});

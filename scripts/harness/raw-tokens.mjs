@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import zlib from 'node:zlib';
+import {fileURLToPath} from 'node:url';
 
 const [timeZone='UTC',daysText='8',cutoffText='',homeArg='']=process.argv.slice(2);
 const cutoff=cutoffText?Date.parse(cutoffText):Date.now();
@@ -35,12 +36,19 @@ function add(days,date,total,cache) {
 // A finished log may be saved as .jsonl.zst. This script runs alone over ssh, so it cannot use the readers'
 // stream reader and decompresses in one call, capped like them. Without zstd it stops rather than count less.
 const MAX_ZST_BYTES=4*1024*1024*1024;
+// The lines of a log, as split('\n') gives them. A large log cannot become one string, so each line is
+// converted on its own.
+export function* splitLines(bytes) {
+  let start=0;
+  for(let end;(end=bytes.indexOf(10,start))!==-1;start=end+1)yield bytes.subarray(start,end).toString('utf8');
+  yield bytes.subarray(start).toString('utf8');
+}
 function lines(file) {
   let bytes;
   try {bytes=fs.readFileSync(file);}catch {return [];}
-  if(!file.endsWith('.zst'))return bytes.toString('utf8').split('\n');
+  if(!file.endsWith('.zst'))return splitLines(bytes);
   if(typeof zlib.zstdDecompressSync!=='function')throw Error('Reading .jsonl.zst needs Node 22.15 or later');
-  return zlib.zstdDecompressSync(bytes,{maxOutputLength:MAX_ZST_BYTES}).toString('utf8').split('\n');
+  return splitLines(zlib.zstdDecompressSync(bytes,{maxOutputLength:MAX_ZST_BYTES}));
 }
 
 function claude() {
@@ -88,4 +96,6 @@ function codex() {
   return days;
 }
 
-console.log(JSON.stringify({platform:process.platform,timeZone,cutoff:new Date(cutoff).toISOString(),claude:claude(),codex:codex()}));
+// Run as a script, or fed on standard input, but not when a test imports splitLines.
+const main=process.argv[1]==='-'||(process.argv[1]&&fs.realpathSync(process.argv[1])===fs.realpathSync(fileURLToPath(import.meta.url)));
+if(main)console.log(JSON.stringify({platform:process.platform,timeZone,cutoff:new Date(cutoff).toISOString(),claude:claude(),codex:codex()}));
