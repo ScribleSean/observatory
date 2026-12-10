@@ -699,6 +699,8 @@ const KEEP=['session_meta','turn_context','token_count','function_call','custom_
 export const keepsLine=line=>KEEP.some(marker=>line.indexOf(marker)>=0);
 export const compressed=file=>isCompressed(windows?file.toLowerCase():file);
 class Enough extends Error {}
+// A rollout that would decompress past the bytes allowed for it, so it is left for a later run.
+export class DoesNotFit extends Error {}
 // collect charges this first line to the read budget, as it does for a plain log.
 async function firstLine(file,limits) {
   const info=fs.statSync(file,{bigint:true});
@@ -709,59 +711,36 @@ async function firstLine(file,limits) {
       throw new Enough();
     });
   } catch(error) {if(!(error instanceof Enough))throw error;}
-  return {info,first,long,whole:false};
+  return {info,first,long};
 }
-// Decompresses a rollout whole and gives its first line and the lines this reader uses. Each decompressed
-// line is charged here once. A line over maxLineBytes is skipped, as in a plain file, and charged at least that much.
-export async function compressedLines(file,limits,readBudget) {
+// Decompresses a rollout whole and gives its first line, the lines this reader uses and the bytes it
+// decompressed. Each decompressed line is charged here once. A line over maxLineBytes is skipped, as in a
+// plain file, and charged at least that much. Past allowed bytes, or the read budget's line limit, it stops
+// with DoesNotFit before charging more.
+export async function compressedLines(file,limits,readBudget,allowed=Infinity) {
   const lines=[];
-  let index=0;
-  const big=()=>{readBudget.charge(limits.maxLineBytes+1);index+=1;};
+  let index=0,bytes=0;
+  const charge=length=>{
+    if(bytes+length>allowed||readBudget.lines+1>limits.maxLines&&allowed!==Infinity)throw new DoesNotFit();
+    bytes+=length;
+    readBudget.charge(length);
+  };
+  const big=()=>{charge(limits.maxLineBytes+1);index+=1;};
   await readLines(file,{raw:true,maxLineBytes:limits.maxLineBytes,big},line=>{
-    readBudget.charge(line.length+1);
+    charge(line.length+1);
     if(index++===0||keepsLine(line))lines.push(Buffer.from(line));
   });
-  return lines;
-}
-function metaOf(first) {
-  try {
-    const meta=JSON.parse(first.toString('utf8'));
-    return meta?.type==='session_meta'&&isDict(meta.payload)?meta.payload:{};
-  } catch {return {};}
+  return {lines,bytes};
 }
 const parentsOf=payload=>[payload.forked_from_id,payload.parent_thread_id].filter(id=>typeof id==='string'&&id);
-// A compressed rollout last written before the cutoff holds no event after it, so only its first line is
-// read, for its thread and lineage. Decompressing every finished rollout would run past the read limits.
-// A thread whose lines are read needs its parents' lines too, so a fork leaves out the turns it copied.
-async function unpack(root,limits,readBudget,cutoffMs) {
-  const unpacked=new Map(),byThread=new Map(),wanted=[],plain=[];
+// Every compressed rollout is read whole, as a plain log is. With a cache, an old one is decompressed once
+// and then served by its signature, and a cold set larger than the scan budget warms over several runs.
+async function unpack(root,limits,readBudget) {
+  const unpacked=new Map();
   for(const file of candidateFiles(root,limits,readBudget)) {
-    if(fs.lstatSync(file).isSymbolicLink()||!within(realpath(file),root))continue;
-    if(!compressed(file)) {plain.push(file);continue;}
+    if(fs.lstatSync(file).isSymbolicLink()||!within(realpath(file),root)||!compressed(file))continue;
     readBudget.check();
-    const entry=await firstLine(file,limits);
-    entry.whole=Number(entry.info.mtimeNs/1000000n)>=cutoffMs;
-    unpacked.set(file,entry);
-    const payload=metaOf(entry.first);
-    if(typeof payload.id==='string'&&payload.id)byThread.set(payload.id,[...(byThread.get(payload.id)??[]),file]);
-    if(entry.whole)wanted.push(...parentsOf(payload));
-  }
-  // A plain log is always read whole, so its parents are wanted. collect charges this first line when it reads it.
-  if(unpacked.size)for(const file of plain) {
-    readBudget.check();
-    const fd=openForReading(file);
-    let first;
-    try {first=new LineReader(fd).readline(limits.firstLineBytes);}
-    finally {fs.closeSync(fd);}
-    wanted.push(...parentsOf(metaOf(first)));
-  }
-  while(wanted.length) {
-    for(const file of byThread.get(wanted.pop())??[]) {
-      const entry=unpacked.get(file);
-      if(entry.whole)continue;
-      entry.whole=true;
-      wanted.push(...parentsOf(metaOf(entry.first)));
-    }
+    unpacked.set(file,await firstLine(file,limits));
   }
   return unpacked;
 }
@@ -813,18 +792,17 @@ async function summarizeSessions(sessions,cutoff,cache,lineages,readBudget,limit
   const load=async identity=>{
     const {file,info}=sessions.get(identity);
     if(!compressed(file))return events(identity);
-    const {first,whole}=unpackedLines(unpacked,file);
-    if(!whole)return cache?cache.firstEvents(file,info,first):lineRows([first],readBudget);
-    const read=()=>compressedLines(file,limits,readBudget);
-    return cache?cache.compressedEvents(file,info,read):lineRows(await read(),readBudget);
+    unpackedLines(unpacked,file);  // a rollout that appeared after unpack is refused
+    const read=allowed=>compressedLines(file,limits,readBudget,allowed);
+    return cache?cache.compressedEvents(file,info,read):lineRows((await read()).lines,readBudget);
   };
   const byHash=cache?new Map([...sessions.keys()].map(identity=>[sha256Hex(identity),identity])):null;
   const totals=new Map();
   const copiedTotals=id=>{
     const identity=typeof id!=='string'?null:byHash?byHash.get(id):sessions.has(id)?id:null;
     if(identity===null||identity===undefined)throw new ValueError('Forked Codex log without its parent; complete report unavailable');
-    // A compressed parent's totals are read before summarize starts. A parent read only for its first line,
-    // or one the fork does not name, cannot say which turns were copied, so the report is Unknown.
+    // A compressed parent's totals are read before summarize starts. A parent the fork does not name
+    // cannot say which turns were copied, so the report is Unknown.
     const {file}=sessions.get(identity);
     if(compressed(file)&&!totals.has(identity))throw new ValueError('Forked Codex log without its parent; complete report unavailable');
     if(!totals.has(identity))totals.set(identity,totalsOf(events(identity)));
@@ -847,7 +825,7 @@ async function summarizeSessions(sessions,cutoff,cache,lineages,readBudget,limit
     // summarize asks for a parent's totals as it goes, so a compressed parent is read before it starts.
     for(const parent of sessions.get(identity).parents) {
       const saved=sessions.get(parent);
-      if(saved&&!totals.has(parent)&&compressed(saved.file)&&unpackedLines(unpacked,saved.file).whole)
+      if(saved&&!totals.has(parent)&&compressed(saved.file))
         totals.set(parent,totalsOf(await load(parent)));
     }
     const [rows,calls]=summarize(await load(identity),cutoff,{retained,seen:seen.get(root),hourTotals,readBudget,copiedTotals});
@@ -1005,6 +983,6 @@ export async function collectSettings(codexFolder,{cacheDirectory=null,now=new D
   limits={},clock,cacheClass=SettingsCache,readBudget=null}={}) {
   limits=readerLimits(limits);
   readBudget??=new ReadBudget({limits,clock});
-  const unpacked=await unpack(realpath(codexFolder),limits,readBudget,(now??new Date()).getTime()-8*86400000);
+  const unpacked=await unpack(realpath(codexFolder),limits,readBudget);
   return collect(codexFolder,{cacheDirectory,now,cacheScanBudget,limits,clock,cacheClass,unpacked},{readBudget});
 }

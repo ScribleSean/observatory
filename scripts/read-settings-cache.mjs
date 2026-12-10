@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {
-  DEFAULT_LIMITS,DEFAULT_SCAN_BYTES,EFFORTS,FIELDS,LineReader,PyTypeError,TIERS,ValueError,
+  DEFAULT_LIMITS,DEFAULT_SCAN_BYTES,DoesNotFit,EFFORTS,FIELDS,LineReader,PyTypeError,TIERS,ValueError,
   cpLen,get,has,inEfforts,isDict,isoformat,label,number,openForReading,parseIsoformat,pyDumps,pyEqual,
   pyLoads,pyLoadsBytes,sha256Hex,toolIdentifier,validEvent,
 } from './read-settings.mjs';
@@ -264,27 +264,29 @@ export class SettingsCache {
     return {events,keep};
   }
 
-  // An old compressed rollout read for its first line only is neither cached nor taken from the cache,
-  // so a cold and a warm read agree.
-  firstEvents(file,expected,first) {
-    this.readBudget?.check();
-    this.used.add(sha256Hex('2\0'+String(file)));
-    if(SettingsCache.signature(fs.statSync(file,{bigint:true}))!==SettingsCache.signature(expected)) {
-      this.pending=true;
-      return [];
-    }
-    const {events,keep}=this.collector();
-    keep(first);
-    return events;
-  }
-
-  // A compressed rollout is decompressed by read only when no events are saved for its signature.
-  // read charges the read budget for every byte it decompresses.
+  // A compressed rollout is decompressed by read only when no events are saved for its signature. Its
+  // decompressed bytes take the place of a plain file's size in the scan budget, and read stops before it
+  // passes what is left of that or of the read budget. A rollout that does not fit ends this run's warming,
+  // and the next run starts with the rollouts already saved.
   async compressedEvents(file,expected,read) {
     const found=this.lookup(file,expected);
     if(found.events!==null)return found.events;
-    if(!this.reserve(expected))return [];
-    const lines=await read();
+    const budget=this.readBudget;
+    const allowed=Math.min(this.remaining,budget?budget.limits.maxTotalBytes-budget.bytes:Infinity);
+    if(allowed<=0) {
+      this.pending=true;
+      return [];
+    }
+    let lines,bytes;
+    try {({lines,bytes}=await read(allowed));}
+    catch(error) {
+      if(!(error instanceof DoesNotFit))throw error;
+      this.pending=true;
+      this.remaining=0;
+      return [];
+    }
+    this.remaining-=bytes;
+    this.scannedBytes+=bytes;
     if(SettingsCache.signature(fs.statSync(file,{bigint:true}))!==found.signature) {
       this.pending=true;
       return [];
