@@ -73,23 +73,41 @@ function claude() {
   return days;
 }
 
+// Codex's request ledger (token_usage_record) has one line per billed request, compaction included, which the
+// running totals never show. From a log's first record on, its running totals are not counted, and a record
+// repeated in another log, as a fork's copy, counts once.
 function codex() {
   const days={};
+  const records=new Set();
   const root=process.env.CODEX_HOME||path.join(home,'.codex');
+  const inWindow=at=>at>=since && at<=cutoff;
   for(const folder of ['sessions','archived_sessions']) {
     for(const file of files(path.join(root,folder),/^rollout-.*\.jsonl(\.zst)?$/)) {
-      let last=null;
+      let last=null,start=Infinity;
+      const snapshots=[],ledger=[];
       for(const line of lines(file)) {
-        if(!line.includes('"token_count"'))continue;
+        if(!line.includes('"token_count"') && !line.includes('"token_usage_record"'))continue;
         let event;try {event=JSON.parse(line);}catch {continue;}
+        const at=Date.parse(event.timestamp);
+        if(event?.type==='token_usage_record') {
+          const id=event.payload?.response_id,usage=event.payload?.usage;
+          if(typeof id!=='string' || !usage)continue;
+          start=Math.min(start,at);
+          ledger.push({at,id,total:usage.total_tokens??0,cache:usage.cached_input_tokens??0});
+          continue;
+        }
         const total=event?.payload?.info?.total_token_usage;
         if(event?.payload?.type!=='token_count' || !total)continue;
-        const at=Date.parse(event.timestamp);
         const now={total:total.total_tokens??0,cache:total.cached_input_tokens??0};
-        if(last && now.total>=last.total && at>=since && at<=cutoff)
-          add(days,dateOf(at),now.total-last.total,now.cache-last.cache);
-        else if(!last && at>=since && at<=cutoff) add(days,dateOf(at),now.total,now.cache);
+        if(last && now.total>=last.total && inWindow(at))snapshots.push({at,total:now.total-last.total,cache:now.cache-last.cache});
+        else if(!last && inWindow(at))snapshots.push({at,...now});
         if(at<=cutoff)last=now;
+      }
+      for(const {at,total,cache} of snapshots)if(at<start)add(days,dateOf(at),total,cache);
+      for(const {at,id,total,cache} of ledger) {
+        if(records.has(id))continue;
+        records.add(id);
+        if(inWindow(at))add(days,dateOf(at),total,cache);
       }
     }
   }

@@ -173,3 +173,27 @@ test('the raw token counter splits a log into lines without making it one string
   assert.deepEqual([...splitLines(buffer)],['{"a":1}','','{"b":"é"}','last']);
   assert.deepEqual([...splitLines(Buffer.from('one\n'))],['one','']);
 });
+
+test('the raw token counter counts the Codex request ledger from where it starts, compaction included',()=>withTemp(async home=>{
+  const at=offset=>new Date(now-3600000+offset*1000).toISOString();
+  const codex=path.join(home,'.codex','sessions','2026','12','01');
+  await mkdir(codex,{recursive:true});
+  const counts=(input,cached,output)=>({input_tokens:input,cached_input_tokens:cached,cache_write_input_tokens:0,output_tokens:output,reasoning_output_tokens:0,total_tokens:input+output});
+  const snapshot=(offset,total,last)=>({type:'event_msg',timestamp:at(offset),payload:{type:'token_count',info:{total_token_usage:counts(...total),last_token_usage:counts(...last)}}});
+  const record=(offset,id,values)=>({type:'token_usage_record',timestamp:at(offset),payload:{thread_id:'t',turn_id:'t',response_id:id,usage:counts(...values)}});
+  const write=(name,rows)=>writeFile(path.join(codex,name),rows.map(row=>JSON.stringify(row)).join('\n')+'\n');
+  await write('rollout-2026-12-01T10-00-00-0199eeee-0000-7000-8000-000000000001.jsonl',[
+    // Running totals only, before the ledger starts.
+    snapshot(1,[1000,800,50],[1000,800,50]),
+    // From here every request has a record, and its snapshot is not counted again.
+    record(2,'resp-1',[500,300,30]),snapshot(2,[1500,1100,80],[500,300,30]),
+    // A compaction request the running totals never show.
+    record(3,'resp-2',[4000,0,200])]);
+  // A fork that repeats a parent's record counts it once.
+  await write('rollout-2026-12-01T10-01-00-0199eeee-0000-7000-8000-000000000002.jsonl',[record(2,'resp-1',[500,300,30]),record(4,'resp-3',[100,0,10])]);
+  const {CODEX_HOME:_,...env}=process.env;
+  const result=JSON.parse((await run(process.execPath,[path.resolve('scripts/harness/raw-tokens.mjs'),'UTC','8',new Date(now).toISOString(),home],{env})).stdout);
+  const days=Object.values(result.codex);
+  assert.equal(days.reduce((n,day)=>n+day.total,0),1050+530+4200+110);
+  assert.equal(days.reduce((n,day)=>n+day.cacheRead,0),800+300);
+}));
