@@ -20,11 +20,12 @@ export function TokensBody({ vm, now }: TokensData) {
   if (vm.total.value === 0) return <StateView title="No tokens" line={`Nothing ran in ${period.label}.`} />;
   const total = vm.total.value;
   const cells: Cell[] = [
-    { label: 'All tokens', value: tokens(total), context: vm.total.atLeast ? vm.total.atLeast.text : `in ${period.label}${vm.total.sumLabel ? `, ${vm.total.sumLabel}` : ''}` },
+    { label: 'All tokens', value: tokens(total), context: vm.total.atLeast ? vm.total.atLeast.text : `${vm.total.deltaText ?? `in ${period.label}`}${vm.total.sumLabel ? `, ${vm.total.sumLabel}` : ''}` },
     ...vm.byKind.map(part => ({ label: part.label, value: tokens(part.value), context: part.value === null ? 'a day was not read' : `${share(part.value, total)} of tokens` })),
-    { label: 'Spend per million tokens', mark: true, value: vm.spend.value === null || !total ? UNKNOWN : money(vm.spend.value / (total / 1e6)), context: 'API equivalent' },
+    { label: 'Spend per 1M tokens', mark: true, value: vm.spend.value === null || !total ? UNKNOWN : money(vm.spend.value / (total / 1e6)), context: 'API equivalent' },
   ];
   const devices = vm.total.breakdowns.device ?? [];
+  const tools = vm.total.breakdowns.tool ?? [];
   const unknownDevices = devices.filter(part => part.value === null).map(part => part.label);
   const foot = vm.total.sumLabel && devices.length > 1
     ? <>{devices.map(part => `${part.label} ${part.text}`).join(', ')}. Summed across computers, {vm.total.sumLabel}.</>
@@ -42,9 +43,9 @@ export function TokensBody({ vm, now }: TokensData) {
         <div className="bb"><BarList items={partBars(vm.spend.breakdowns.model)} format={money} accent limit={6} /></div>
       </Block>
       <Tail>
-      <Block title="Tokens by tool" sub="all token kinds">
-        <div className="bb"><BarList items={partBars(vm.total.breakdowns.tool)} format={tokens} limit={6} /></div>
-      </Block>
+      {tools.length > 1 && <Block title="Tokens by tool" sub="all token kinds">
+        <div className="bb"><BarList items={partBars(tools)} format={tokens} limit={6} /></div>
+      </Block>}
       <Block title="Tokens by model" sub="all token kinds">
         <div className="bb"><BarList items={partBars(vm.total.breakdowns.model)} format={tokens} limit={8} /></div>
       </Block>

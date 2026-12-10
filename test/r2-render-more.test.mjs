@@ -168,7 +168,7 @@ test('Tokens renders for every range unit, and a sum across computers sits besid
   for (const unit of RANGE_UNITS) {
     const vm = tokensVM(unit);
     const markup = clean(html(createElement(TokensBody, { vm, now: NOW })), `Tokens ${unit}`);
-    assert.ok(markup.includes('All tokens') && markup.includes('Spend per million tokens'), unit);
+    assert.ok(markup.includes('All tokens') && markup.includes('Spend per 1M tokens'), unit);
     assert.ok(markup.includes('Studio 2.00B, Tower 400.0M. Summed across computers, not deduplicated'), unit);
     assert.ok(markup.includes('Tokens by tool') && markup.includes('Codex'), unit);
     assert.ok(markup.includes('Tokens by model') && markup.includes('gpt-6-astra'), unit);
@@ -181,6 +181,15 @@ test('Tokens takes its kinds from the view model, so a kind with an unread day i
   const markup = html(createElement(TokensBody, { vm, now: NOW }));
   assert.ok(markup.includes('a day was not read'));
   assert.ok(!markup.includes('2.20B'));
+});
+
+test('Tokens compares All tokens with the period before, and leaves out a tool list with one tool', () => {
+  const vm = tokensVM('last90', ['Studio'], { total: num(2_400_000_000, '2.40B', { unit: 'tokens', deltaText: '+12% vs the 90 days before',
+    breakdowns: { tool: [part('Claude Code', 2.4e9, '2.40B')], model: [part('Opus', 2.4e9, '2.40B')] } }) });
+  const markup = html(createElement(TokensBody, { vm, now: NOW }));
+  assert.ok(markup.includes('+12% vs the 90 days before'), 'the lead number carries its comparison');
+  assert.ok(!markup.includes('Tokens by tool'), 'one tool is not a list');
+  assert.ok(markup.includes('Tokens by model'));
 });
 
 test('Tokens shows Unknown for a stale computer alone today, and an empty state when nothing ran', () => {
