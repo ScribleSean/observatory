@@ -234,6 +234,39 @@ test('a newer reader shrinks a day only while every log folder that fed it remai
   } finally {db.close();}
 }));
 
+test('opening an old store adds its new columns once, even when several processes open it at the same moment',()=>withFolder(async folder=>{
+  const {DatabaseSync}=await import('node:sqlite');
+  const {execFile}=await import('node:child_process');
+  const {promisify}=await import('node:util');
+  const store=await import('../scripts/token-store.mjs');
+  assert.equal(typeof store.ensureColumn,'function');
+  const oldStore=async name=>{
+    const data=path.join(folder,name);
+    await mkdir(path.join(data,'private-history'),{recursive:true,mode:0o700});
+    const db=new DatabaseSync(path.join(data,'private-history','tokens.sqlite'));
+    db.exec(`CREATE TABLE token_days (engine TEXT NOT NULL CHECK (engine IN ('claude','codex')),
+      date TEXT NOT NULL CHECK (date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+      total INTEGER NOT NULL CHECK (total >= 0), day TEXT NOT NULL CHECK (length(day) <= 100000), PRIMARY KEY (engine, date)) WITHOUT ROWID`);
+    return {data,db};
+  };
+  // Another process added the column between this one's look and its change.
+  const {db}=await oldStore('one');
+  try {
+    store.ensureColumn(db,'token_days','version INTEGER NOT NULL DEFAULT 0');
+    store.ensureColumn(db,'token_days','version INTEGER NOT NULL DEFAULT 0');
+    assert.equal(db.prepare('PRAGMA table_info(token_days)').all().filter(column=>column.name==='version').length,1);
+  } finally {db.close();}
+  const {data,db:closing}=await oldStore('many');
+  closing.close();
+  const opener=`import {openTokenStore} from ${JSON.stringify(new URL('../scripts/token-store.mjs',import.meta.url).href)};
+    const db=await openTokenStore(process.argv[1]);db.close();`;
+  const run=promisify(execFile);
+  await Promise.all(Array.from({length:6},()=>run(process.execPath,['--input-type=module','-e',opener,data])));
+  const opened=await openTokenStore(data);
+  try {assert.deepEqual(opened.prepare('PRAGMA table_info(token_days)').all().map(column=>column.name).slice(-2),['version','sources']);}
+  finally {opened.close();}
+}));
+
 test('a saved day is priced at the price of its date, so a later price change does not reach back',()=>withFolder(async folder=>{
   const store=await openTokenStore(folder);
   try {

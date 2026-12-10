@@ -38,12 +38,24 @@ export async function openTokenStore(dataFolder) {
   db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE;');
   db.exec(SCHEMA);
   db.exec(REPLACED);
-  const columns=db.prepare('PRAGMA table_info(token_days)').all().map(column=>column.name);
   // A store from before days carried their reader version holds days from version 0.
-  if(!columns.includes('version'))db.exec('ALTER TABLE token_days ADD COLUMN version INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(db,'token_days','version INTEGER NOT NULL DEFAULT 0');
   // The hashed log folders that fed a day. A day saved before they were kept has none, so it is never shrunk.
-  if(!columns.includes('sources'))db.exec('ALTER TABLE token_days ADD COLUMN sources TEXT');
+  ensureColumn(db,'token_days','sources TEXT');
   return db;
+}
+
+// Adds a column to an older store. Two processes can open one at the same moment, so the look and the change
+// run in one write transaction, and a column another process added meanwhile counts as added.
+export function ensureColumn(db,table,definition) {
+  const name=definition.split(' ')[0];
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if(!db.prepare(`PRAGMA table_info(${table})`).all().some(column=>column.name===name))
+      try {db.exec(`ALTER TABLE ${table} ADD COLUMN ${definition}`);}
+      catch(error) {if(!/duplicate column/i.test(error.message))throw error;}
+    db.exec('COMMIT');
+  } catch(error) {db.exec('ROLLBACK');throw error;}
 }
 
 const date=value=>typeof value==='string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
