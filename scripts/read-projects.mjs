@@ -8,6 +8,7 @@ import readline from 'node:readline';
 import {isProtectedFolder} from '../lib/protected-folders.mjs';
 import {TIME_ZONE} from '../lib/timezone.mjs';
 import {claudeRequest,codexTurn,modelName as sharedModelName} from './sources/usage.mjs';
+import {readLines,isCompressed,isTranscript,transcriptBase} from './sources/jsonl.mjs';
 
 export const LIMITS=Object.freeze({maxFiles:5000,maxTotalBytes:2*1024*1024*1024,maxLineBytes:16*1024*1024});
 // A file last written before this window cannot hold a request from today.
@@ -105,8 +106,8 @@ function namer(home) {
   };
 }
 
-// A Codex log is named rollout-<time>-<thread id>.jsonl.
-const THREAD=/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
+// A Codex log is named rollout-<time>-<thread id>.jsonl, or .jsonl.zst once Codex has compressed it.
+const THREAD=/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(?:\.zst)?$/i;
 
 async function files(root,since,limits,budget={files:0,bytes:0},byThread=null) {
   const found=[];
@@ -118,7 +119,7 @@ async function files(root,since,limits,budget={files:0,bytes:0},byThread=null) {
       const full=path.join(folder,entry.name);
       if(entry.isSymbolicLink())continue;
       if(entry.isDirectory()) {await walk(full);continue;}
-      if(!entry.isFile() || !entry.name.endsWith('.jsonl'))continue;
+      if(!entry.isFile() || !isTranscript(entry.name))continue;
       const thread=byThread && THREAD.exec(entry.name)?.[1].toLowerCase();
       if(thread && !byThread.has(thread))byThread.set(thread,full);
       let info;
@@ -137,17 +138,20 @@ async function files(root,since,limits,budget={files:0,bytes:0},byThread=null) {
 
 const EDGE=64*1024;
 async function lines(file,limits,keep,each) {
+  const take=line=>{
+    if(line.length>limits.maxLineBytes ? !keep(line.slice(0,EDGE)+line.slice(-EDGE)) : !keep(line))return;
+    let event;
+    try {event=JSON.parse(line);} catch {return;}
+    if(object(event))each(event);
+  };
+  // A compressed log is read whole through the shared stream reader. Long lines stay whole, as readline keeps them.
+  if(isCompressed(file)) {await readLines(file,{raw:true,maxLineBytes:Infinity},bytes=>take(bytes.toString('utf8')));return;}
   let input;
   try {input=fs.createReadStream(file);await new Promise((resolve,reject)=>input.once('open',resolve).once('error',reject));}
   catch(error) {input?.destroy();if(error.code==='ENOENT')return;throw error;}
   const reader=readline.createInterface({input,crlfDelay:Infinity});
   try {
-    for await (const line of reader) {
-      if(line.length>limits.maxLineBytes ? !keep(line.slice(0,EDGE)+line.slice(-EDGE)) : !keep(line))continue;
-      let event;
-      try {event=JSON.parse(line);} catch {continue;}
-      if(object(event))each(event);
-    }
+    for await (const line of reader)take(line);
   } finally {reader.close();input.destroy();}
 }
 
@@ -190,7 +194,7 @@ async function readClaude(folder,{today,timeZone,since,home,limits}) {
     // whatever session id its own events carry.
     const inSubagents=path.basename(path.dirname(file))==='subagents';
     const owner=inSubagents?path.basename(path.dirname(path.dirname(file))):null;
-    const fallback=path.basename(file,'.jsonl');
+    const fallback=transcriptBase(path.basename(file));
     await lines(file,limits,line=>line.includes('"assistant"') && line.includes('"usage"'),event=>{
       const request=claudeRequest(event);
       if(request===null)return;
@@ -248,7 +252,7 @@ async function readCodex(folder,{today,timeZone,since,home,limits}) {
     return inherited.get(file);
   };
   for(const file of found) {
-    let id=path.basename(file,'.jsonl'),project=null,repository=null,branch=null,model='unknown',subagent=null,agent=null,prior=null;
+    let id=transcriptBase(path.basename(file)),project=null,repository=null,branch=null,model='unknown',subagent=null,agent=null,prior=null;
     let started=false,copiedFrom=null;
     const pending=[];
     await lines(file,limits,CODEX_KEEP,event=>{

@@ -453,6 +453,60 @@ test('a session with an Unknown subagent split lists no subagents',async()=>with
   assert.deepEqual(main.subagents,[{id:sessionHash('claude','a1'),totalTokens:1000}],'named by its file when no turn carries the id');
 }));
 
+const zlib=(await import('node:zlib')).default;
+const zstd=typeof zlib.zstdCompressSync==='function';
+async function compressAll(folder) {
+  const {readdir}=await import('node:fs/promises');
+  for(const entry of await readdir(folder,{recursive:true,withFileTypes:true})) {
+    if(!entry.isFile() || !entry.name.endsWith('.jsonl'))continue;
+    const file=path.join(entry.parentPath,entry.name);
+    await writeFile(`${file}.zst`,zlib.zstdCompressSync(await readFile(file)));
+    await rm(file);
+  }
+}
+async function forkedPair(folder) {
+  const parentId='0199dddd-0000-7000-8000-000000000001',forkId='0199dddd-0000-7000-8000-000000000002';
+  const cwd=`${home}/Developer/demo-app`;
+  const t=(input,output)=>({input_tokens:input,cached_input_tokens:0,cache_write_input_tokens:0,output_tokens:output,reasoning_output_tokens:0,total_tokens:input+output});
+  const at=(timestamp,type,payload)=>({timestamp,type,payload});
+  const meta=(timestamp,id,extra={})=>at(timestamp,'session_meta',{id,cwd,history_mode:'legacy',...extra});
+  const tokens=(timestamp,total,last)=>at(timestamp,'event_msg',{type:'token_count',info:{total_token_usage:total,last_token_usage:last}});
+  const parentLines=[meta('2026-10-21T13:00:00.000Z',parentId),at('2026-10-21T13:00:01.000Z','turn_context',{cwd,model:'gpt-5.5'}),
+    tokens('2026-10-21T13:05:00.000Z',t(3000,300),t(2000,200))];
+  const dir=path.join(folder,'.codex','archived_sessions');
+  await mkdir(dir,{recursive:true});
+  const parentFile=path.join(dir,`rollout-2026-10-21T09-00-00-${parentId}.jsonl`);
+  await writeFile(parentFile,lines(parentLines));
+  await writeFile(path.join(dir,`rollout-2026-10-21T11-00-00-${forkId}.jsonl`),lines([meta('2026-10-21T15:00:00.000Z',forkId,{forked_from_id:parentId}),
+    ...parentLines.map(line=>({...line,timestamp:'2026-10-21T15:00:00.002Z'})),tokens('2026-10-21T15:02:00.000Z',t(3500,350),t(500,50))]));
+  return parentFile;
+}
+
+test('compressed .jsonl.zst logs read the same as plain ones, and a fork finds its compressed parent',{skip:!zstd && 'this Node has no zstd'},async()=>withFolder(async folder=>{
+  const parentFile=await forkedPair(folder);
+  const plain=await fixture(folder);
+  assert.equal(plain.providers.claude.status,'ok');
+  assert.equal(plain.providers.codex.status,'ok');
+  await compressAll(folder);
+  assert.deepEqual(await collectProjectTokens({claudeFolder:path.join(folder,'.claude'),codexFolder:path.join(folder,'.codex'),now,timeZone,home}),plain);
+  // An old parent is read only for the turns its fork copied, found by the thread id in its file name.
+  await utimes(`${parentFile}.zst`,new Date('2026-10-15T00:00:00Z'),new Date('2026-10-15T00:00:00Z'));
+  const codex=(await collectProjectTokens({codexFolder:path.join(folder,'.codex'),now,timeZone,home})).providers.codex;
+  assert.equal(codex.status,'ok');
+  assert.equal(codex.sessions.find(row=>row.id===sessionHash('codex','0199dddd-0000-7000-8000-000000000002')).models[0].totalTokens,550);
+}));
+
+test('without zstd in Node a compressed log makes the day Unknown, not smaller',{skip:!zstd && 'this Node has no zstd'},async()=>withFolder(async folder=>{
+  await fixture(folder);
+  await compressAll(folder);
+  const saved=Object.getOwnPropertyDescriptor(zlib,'createZstdDecompress');
+  Object.defineProperty(zlib,'createZstdDecompress',{...saved,value:undefined});
+  try {
+    const raw=await collectProjectTokens({claudeFolder:path.join(folder,'.claude'),codexFolder:path.join(folder,'.codex'),now,timeZone,home});
+    assert.deepEqual([raw.providers.claude.status,raw.providers.codex.status],['unavailable','unavailable']);
+  } finally {Object.defineProperty(zlib,'createZstdDecompress',saved);}
+}));
+
 test('pulled subagent rows are checked, and a row from an older version still passes',async()=>withFolder(async folder=>{
   await subagentFixture(folder);
   const row=buildProjectTokens(await collectProjectTokens({claudeFolder:path.join(folder,'.claude'),now,timeZone,home}),'Mac',now);
