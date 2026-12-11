@@ -125,6 +125,9 @@ export function describe(lines) {
   return lines.map(line=>`  ${line.ok===true?'ok  ':line.ok===false?'fix ':'note'}  ${line.text}${line.fix?`\n        ${line.fix}`:''}`).join('\n');
 }
 
+// The checks as one object for --json. ok is false when any check needs a fix. A note (ok null) does not.
+export const doctorReport=lines=>({schema:1,ok:!lines.some(line=>line.ok===false),checks:lines});
+
 export async function runDoctor({log=console.log,configFile=process.env.OBSERVATORY_CONFIG || CONFIG_FILE,...options}={}) {
   let config=null,configError=null;
   if(existsSync(configFile))try {config=await loadConfig(configFile);}catch(error) {configError=error.message;}
@@ -135,11 +138,15 @@ export async function runDoctor({log=console.log,configFile=process.env.OBSERVAT
 
 if(process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
   try {
-    console.log('Observatory check');
-    const lines=await runDoctor();
+    // --json: {schema, ok, checks: [{ok, text, fix?}]} on stdout for tools. Exit 0 when nothing needs a fix, 1 otherwise.
+    const json=process.argv.includes('--json');
+    if(!json)console.log('Observatory check');
+    const lines=await runDoctor(json?{log:()=>{}}:{});
+    if(json)process.stdout.write(JSON.stringify(doctorReport(lines),null,2)+'\n');
     process.exitCode=lines.some(line=>line.ok===false)?1:0;
   } catch(error) {
-    console.error(`Check stopped: ${error.message}`);
+    if(process.argv.includes('--json'))process.stdout.write(JSON.stringify({schema:1,ok:false,error:error.message,checks:[]},null,2)+'\n');
+    else console.error(`Check stopped: ${error.message}`);
     process.exitCode=1;
   }
 }

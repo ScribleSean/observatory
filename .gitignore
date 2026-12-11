@@ -41,3 +41,6 @@ AGENTS.md
 HANDOFF*
 *.local.md
 /.worktrees/
+
+# Local changes kept across updates (npm run patch:save, docs/UPDATING.md)
+/local-patches/

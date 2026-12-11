@@ -39,7 +39,7 @@ npm run setup
 Setup writes a settings file, builds the dashboard and the menu bar app (a tray app on Windows) inside the folder, and starts it now and at login. Click the telescope, then **Open dashboard**. The dashboard runs at http://127.0.0.1:5601, listens on 127.0.0.1 only and accepts only GET and HEAD requests.
 
 - Preview what setup will do: `npm run setup -- --dry-run`.
-- Update: `git pull`, then `npm run setup`.
+- Update: `npm run update`. It fast-forwards, keeps your own changes saved with `npm run patch:save -- <name>`, and runs setup again. Add `-- --dry-run` to see what would change first. [Updating](docs/UPDATING.md) has the patch workflow, exit codes and steps a coding agent can follow.
 - Remove: `npm run setup -- --remove`, then delete the folder. History stays in `~/Library/Application Support/Observatory` on a Mac and `%LOCALAPPDATA%\Observatory` on Windows until you delete it.
 - On Linux, setup installs a systemd user timer that collects every five minutes and builds no app.
 - If the notch hides the icon on a MacBook, hold Command and drag it right.
@@ -92,6 +92,7 @@ Settings live in `observatory.config.json`, next to `package.json`. A source is 
 - [Agent status](docs/AGENT-STATUS.md): `npm run status -- --json` prints each engine's limits for scripts, and `--wait codex` waits until Codex has room.
 - [Compose views with Claude](docs/MCP.md): an optional MCP server lets your own Claude client save a dashboard view from a question. It cannot read your usage.
 - [Raw archive](docs/RAW-ARCHIVE.md): keep every reading as JSON Lines.
+- [Updating](docs/UPDATING.md): `npm run update`, local patches that survive updates, and `--json` output for tools.
 
 ## Development
 
