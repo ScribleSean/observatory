@@ -65,7 +65,9 @@ async function withTempIndex(repo,action,{copyReal=false}={}) {
 // so unchanged files are not hashed again, and the real index stays as it was.
 export function worktreeTree(repo) {
   return withTempIndex(repo,async env=>{
-    await git(repo,['add','-A','--','.',`:(exclude)${PATCH_FOLDER}`],{env});
+    await git(repo,['add','-A','--','.'],{env});
+    // The patches folder is never part of the tree, even in a checkout whose .gitignore does not list it yet.
+    await git(repo,['rm','-r','-q','--cached','--ignore-unmatch','--',PATCH_FOLDER],{env});
     return out(repo,['write-tree'],{env});
   },{copyReal:true});
 }
