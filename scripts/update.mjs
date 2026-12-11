@@ -475,6 +475,9 @@ async function converge(repo,state,{run,report,step,hook,log,json}) {
       await hook('apply-patches');
       await withTempIndex(repo,async(_,folder)=>{
         const files=await patchFiles(repo,state.patches,folder);
+        // --3way works through the index, so it must match the working folder: set it to the step the folder is at.
+        await git(repo,['read-tree',state.stepTrees[where.applied]]);
+        await git(repo,['update-index','-q','--refresh'],{allowFail:true});
         for(let index=where.applied;index<state.patches.length;index++) {
           const patch=state.patches[index];
           await hook(`apply:${patch.name}`);
@@ -489,9 +492,9 @@ async function converge(repo,state,{run,report,step,hook,log,json}) {
             throw new Stop('conflict',EXIT.conflict,`The local patch ${patch.name} conflicts in ${conflicted.join(', ') || 'files it changes'}. The folder was put back on ${short(state.from)} as it was.`,
               {recovery:`Rebuild the patch against the new version: move ${patch.name} out of ${PATCH_FOLDER}, run the update, make the change again and save it with npm run patch:save -- <name>.`});
           }
-          // --3way stages what it applies. Keep the local changes unstaged, as they were before the update.
-          await unstage(repo);
         }
+        // --3way stages what it applies. Keep the local changes unstaged, as they were before the update.
+        await unstage(repo);
       });
       const tree=await worktreeTree(repo);
       if(tree!==state.newTree) {
