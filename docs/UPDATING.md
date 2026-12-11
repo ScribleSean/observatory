@@ -25,10 +25,12 @@ It stops before changing anything when:
 - your Node is older than this version or the new version needs,
 - a merge, rebase, cherry-pick or bisect is in progress, or another update is running,
 - the folder has changes that are not saved as a local patch (ignored files, such as `node_modules`, do not count),
+- a file is marked `assume-unchanged` or `skip-worktree`, so git would not see an edit in it,
+- the new version adds a file where this folder already has an ignored file, which the update would overwrite,
 - your branch has commits the remote does not have, so it cannot fast-forward,
 - a local patch does not apply to the new version.
 
-It only fast-forwards. It never runs `git reset --hard`, `git clean` or a forced operation, and it never discards uncommitted work.
+If git cannot fast-forward after all, for example because a file is locked, the update puts your patches back and stops with git's message. It only fast-forwards. It never runs `git reset --hard`, `git clean` or a forced operation, and it never discards uncommitted work.
 
 ## Keeping your own changes
 
