@@ -32,7 +32,7 @@ async function fixture(folder) {
   gitSync(folder,'init','-q',dev);
   const files={'package.json':JSON.stringify({name:'observatory',version:'1.0.0',engines:{node:'>=20.0.0'}},null,2)+'\n',
     'package-lock.json':'{"lockfileVersion": 3, "packages": {}}\n','CHANGELOG.md':'# Changelog\n\n- First version.\n',
-    'app.txt':APP,'.gitignore':'/local-patches/\n/node_modules/\n'};
+    'app.txt':APP,'.gitignore':'/local-patches/\n/node_modules/\n/mine.local\n'};
   for(const [name,text] of Object.entries(files))await writeFile(path.join(dev,name),text);
   gitSync(dev,'add','-A');gitSync(dev,'commit','-qm','First version');
   gitSync(dev,'remote','add','origin',remote);gitSync(dev,'push','-q','origin','main');
@@ -155,6 +155,65 @@ test('ignored files do not count as changes',()=>withFolder(async folder=>{
   await f.write('node_modules/x.js','ignored\n');
   await f.push({'app.txt':edit(APP,0,'upstream')},'Upstream');
   assert.equal((await run(f,{commands})).result,'updated');
+}));
+
+test('an ignored local file at a path the new version starts tracking: refuses and leaves the file alone',()=>withFolder(async folder=>{
+  const f=await fixture(folder),{calls,commands}=stand_ins();
+  await f.write('mine.local','my own settings\n');
+  const before=f.head();
+  await f.push({'.gitignore':'/local-patches/\n/node_modules/\n','mine.local':'upstream content\n'},'Ship mine.local');
+  const dry=await run(f,{commands,dryRun:true});
+  assert.equal(dry.result,'refused');
+  const report=await run(f,{commands});
+  assert.equal(report.result,'refused');
+  assert.equal(report.exitCode,EXIT.refused);
+  assert.match(report.message,/mine\.local/);
+  assert.deepEqual(report.dirty,['mine.local']);
+  assert.equal(f.head(),before);
+  assert.equal(await f.read('mine.local'),'my own settings\n');
+  assert.equal(f.state(),false);
+  assert.deepEqual(calls,[]);
+}));
+
+for(const flag of ['--assume-unchanged','--skip-worktree']) {
+  test(`hidden edits (${flag}) are refused before anything moves`,()=>withFolder(async folder=>{
+    const f=await fixture(folder),{calls,commands}=stand_ins();
+    const before=f.head();
+    await f.push({'CHANGELOG.md':'# Changelog\n\n- Second.\n- First version.\n'},'Upstream');
+    gitSync(f.user,'update-index',flag,'CHANGELOG.md');
+    await f.write('CHANGELOG.md','hidden local edit\n');
+    const report=await run(f,{commands});
+    assert.equal(report.result,'refused');
+    assert.equal(report.exitCode,EXIT.refused);
+    assert.deepEqual(report.dirty,['CHANGELOG.md']);
+    assert.match(report.recovery,/update-index --no-/);
+    assert.equal(f.head(),before);
+    assert.equal(await f.read('CHANGELOG.md'),'hidden local edit\n');
+    assert.deepEqual(calls,[]);
+  }));
+}
+
+test('the fast-forward itself fails after the patches came out: they go back in and the run is refused, not left half done',()=>withFolder(async folder=>{
+  const f=await fixture(folder),{calls,commands}=stand_ins();
+  await f.write('app.txt',edit(APP,0,'my line one'));
+  assert.equal((await savePatch({repo:f.user,name:'mine'})).ok,true);
+  const before=f.head();
+  await f.push({'CHANGELOG.md':'# Changelog\n\n- Second.\n- First version.\n'},'Upstream');
+  // Between taking the patches out and the merge, a hidden edit appears that the merge refuses to overwrite.
+  const hooks={step:async name=>{
+    if(name!=='fast-forward')return;
+    gitSync(f.user,'update-index','--skip-worktree','CHANGELOG.md');
+    await f.write('CHANGELOG.md','hidden local edit\n');
+  }};
+  const report=await run(f,{commands,hooks});
+  assert.equal(report.result,'refused',report.message);
+  assert.equal(report.exitCode,EXIT.refused);
+  assert.match(report.message,/fast-forward/);
+  assert.equal(f.head(),before);
+  assert.equal(await f.read('app.txt'),edit(APP,0,'my line one'),'the patch is back in the folder');
+  assert.equal(await f.read('CHANGELOG.md'),'hidden local edit\n');
+  assert.equal(f.state(),false,'nothing is left to resume');
+  assert.deepEqual(calls,[]);
 }));
 
 test('lockfile changed: dependencies are installed before setup, and only then',()=>withFolder(async folder=>{
