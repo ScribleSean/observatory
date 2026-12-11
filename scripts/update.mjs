@@ -13,7 +13,7 @@
 // or put back by the next one. docs/UPDATING.md has the commands, the exit codes and the --json fields.
 import {execFile,spawn} from 'node:child_process';
 import {existsSync} from 'node:fs';
-import {copyFile,mkdtemp,readFile,readdir,rename,rm,unlink,writeFile} from 'node:fs/promises';
+import {copyFile,lstat,mkdtemp,readFile,readdir,rename,rm,unlink,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -356,6 +356,11 @@ async function plan(repo,{dryRun,fetch,json,nodeVersion,report,step,log}) {
         {recovery:'Nothing was changed. Save them with npm run patch:save -- <name> and take them out of the folder, or commit them, then run the update again.',dirty:changed});
     }
   }
+  // Edits hidden by assume-unchanged or skip-worktree do not show in the tree hash, and a fast-forward can fail on them
+  // after the patches came out. Refuse while any file carries either flag.
+  const hidden=(await git(repo,['ls-files','-v','-z'])).stdout.split('\0').filter(entry=>/^([a-z]|S) /.test(entry)).map(entry=>entry.slice(2));
+  if(hidden.length)throw new Stop('refused',EXIT.refused,`Some files are marked so git does not look at them (assume-unchanged or skip-worktree): ${hidden.slice(0,8).join(', ')}${hidden.length>8?` and ${hidden.length-8} more`:''}.`,
+    {recovery:'Nothing was changed. Clear the marks with git update-index --no-assume-unchanged <file> and git update-index --no-skip-worktree <file>, save any change there as a local patch, then run the update again.',dirty:hidden});
   const index=await git(repo,['write-tree'],{allowFail:true});
   if(index.code!==0)throw new Stop('refused',EXIT.refused,'The index has unresolved conflicts. Resolve them first.');
   if(![fromTree,oldTree].includes(index.stdout.trim()))
@@ -411,6 +416,16 @@ async function plan(repo,{dryRun,fetch,json,nodeVersion,report,step,log}) {
     throw new Stop('refused',EXIT.refused,`The new version needs Node ${floor.join('.')} or later. This is Node ${nodeVersion}. Install a newer Node and run the update again. Nothing was changed.`);
 
   const toTree=await treeOf(repo,to);
+  // A file the new version starts to track, sitting in the folder as an ignored file, would be overwritten by the
+  // fast-forward without a word. Files the local patches create are taken out first, so they are not in the way.
+  const added=pathsOf((await git(repo,['diff','--name-only','-z','--no-renames','--diff-filter=A',fromTree,toTree])).stdout);
+  const inTheWay=[];
+  for(const file of added) {
+    if((await git(repo,['cat-file','-e',`${oldTree}:${file}`],{allowFail:true})).code===0)continue;
+    if(await lstat(path.join(repo,file)).then(()=>true,()=>false))inTheWay.push(file);
+  }
+  if(inTheWay.length)throw new Stop('refused',EXIT.refused,`The new version adds ${inTheWay.slice(0,8).join(', ')}${inTheWay.length>8?` and ${inTheWay.length-8} more`:''}, and this folder already has a file there that git ignores. The update would overwrite it.`,
+    {recovery:'Nothing was changed. Move or rename those files, then run the update again.',dirty:inTheWay});
   const trial=await applyInIndex(repo,toTree,patches,{threeWay:true});
   report.patches=patches.map((patch,index)=>({name:patch.name,
     status:index<trial.trees.length-1?'applies':trial.failed?.patch===patch.name?'conflicts':'not-checked',
@@ -463,7 +478,17 @@ async function converge(repo,state,{run,report,step,hook,log,json}) {
       log(`- fast-forward ${state.branch} to ${short(state.to)}`);
       const index=await out(repo,['write-tree']);
       if(index!==state.fromTree)await unstage(repo);
-      await git(repo,['merge','--ff-only','--quiet','--no-edit',state.to]);
+      const merged=await git(repo,['merge','--ff-only','--quiet','--no-edit',state.to],{allowFail:true});
+      if(merged.code!==0) {
+        // Nothing moved if the folder is still the old commit without the patches: put the patches back and stop.
+        const now=await position(repo,state);
+        if(now.at!=='bare-old' && now.at!=='before')throw Error(`git merge failed: ${(merged.stderr || merged.stdout).trim()}`);
+        if(now.at==='bare-old' && state.oldTree!==state.fromTree)
+          await git(repo,['apply','--whitespace=nowarn'],{input:await treeDiff(repo,state.fromTree,state.oldTree)});
+        await dropState(repo);
+        throw new Stop('refused',EXIT.refused,`git could not fast-forward ${state.branch}: ${(merged.stderr || merged.stdout).trim()}`,
+          {recovery:`The folder is as it was, on ${short(state.from)}, with your local patches in place. Fix what git named, then run the update again.`});
+      }
       where={at:'bare-new',applied:0};
     } else if(where.at==='moved') {
       // The working folder already holds the new commit and only the branch did not move yet.
