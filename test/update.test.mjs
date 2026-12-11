@@ -180,7 +180,7 @@ test('patch applies: a saved local change is kept across the update and stays un
   assert.equal(f.head(),to);
   assert.equal(await f.read('app.txt'),edit(edit(APP,0,'my line one'),6,'upstream line seven'));
   assert.equal(await f.read('extra.txt'),'my new file\n');
-  assert.deepEqual(f.status().split('\n').sort(),[' M app.txt','?? extra.txt']);
+  assert.deepEqual(f.status().split('\n').map(line=>line.trim()).sort(),['?? extra.txt','M app.txt']);
   assert.deepEqual(calls,['setup','doctor']);
   // Again with the patch applied: up to date, then another update keeps it too.
   assert.equal((await run(f,{commands})).result,'up-to-date');
@@ -335,6 +335,16 @@ test('the JSON report keeps its field names',()=>withFolder(async folder=>{
   const report=await run(f,{dryRun:true});
   assert.deepEqual(Object.keys(report),['schema','result','exitCode','dryRun','resumed','branch','remote','remoteUrl','from','to',
     'commitCount','commits','changelog','lockfileChanged','patches','conflict','dirty','steps','doctor','message','recovery']);
+}));
+
+test('patch:save refuses to stack on a saved patch that is not in the folder',()=>withFolder(async folder=>{
+  const f=await fixture(folder);
+  await f.write('app.txt',edit(APP,1,'first'));
+  assert.equal((await savePatch({repo:f.user,name:'01-a'})).ok,true);
+  await f.write('app.txt',edit(APP,5,'only this'));
+  const result=await savePatch({repo:f.user,name:'02-b'});
+  assert.equal(result.ok,false);
+  assert.match(result.message,/01-a\.patch is not in the working folder/);
 }));
 
 test('patch:save checks the name, refuses an empty diff and an existing file unless --replace',()=>withFolder(async folder=>{

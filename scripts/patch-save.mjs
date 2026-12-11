@@ -29,8 +29,12 @@ export async function savePatch({repo=REPO,name,replace=false}={}) {
   if(others.length) {
     const applied=await applyInIndex(repo,head,others,{threeWay:false});
     if(applied.failed)return {ok:false,message:`The saved patch ${applied.failed.patch} does not apply to this commit, so a new patch cannot be stacked on it. Fix or move that patch first.`};
-    const back=await applyInIndex(repo,tree,[...others].reverse(),{threeWay:false,reverse:true});
-    if(back.failed)return {ok:false,message:`The saved patch ${back.failed.patch} is not in the working folder. Apply it first (git apply ${PATCH_FOLDER}/${back.failed.patch}) or move it out of ${PATCH_FOLDER}.`};
+    // A saved patch that still applies cleanly to the folder is missing from it. One already in the folder does not apply
+    // again, even when later edits changed the same lines.
+    for(const patch of others) {
+      const again=await applyInIndex(repo,tree,[patch],{threeWay:false});
+      if(!again.failed)return {ok:false,message:`The saved patch ${patch.name} is not in the working folder. Apply it first (git apply ${PATCH_FOLDER}/${patch.name}) or move it out of ${PATCH_FOLDER}.`};
+    }
     base=applied.trees.at(-1);
   }
   const diff=await treeDiff(repo,base,tree);
