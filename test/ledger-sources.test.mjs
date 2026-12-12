@@ -642,3 +642,24 @@ test('Codex: lines an older fork copied from its parent count only in the parent
     assert.equal(forkRow.first,T+6*MIN,'the fork starts when its own lines do');
   });
 });
+
+test('a line that passes the cap only in its last chunk, after earlier chunks carried its start, is never parsed',{skip:!zstd&&'this Node has no zstd'},async()=>{
+  const {zstdCompressSync}=await import('node:zlib');
+  await withFolder(async folder=>{
+    // Past the 4 MB read chunk, and over the cap by a few bytes right before its newline.
+    const cap=5*1024*1024;
+    const open=JSON.stringify({n:2,pad:''});
+    const long=`${open.slice(0,-2)}${'x'.repeat(cap+10-open.length)}"}`;
+    assert.equal(Buffer.byteLength(long),cap+10);
+    const text=[JSON.stringify({n:1}),long,JSON.stringify({n:3})].join('\n');
+    const plain=path.join(folder,'a.jsonl'),packed=path.join(folder,'b.jsonl.zst');
+    await writeFile(plain,`${text}\n`);
+    await writeFile(packed,zstdCompressSync(Buffer.from(`${text}\n`)));
+    for(const file of [plain,packed]) {
+      const seen=[],bigs=[];
+      await readLines(file,{maxLineBytes:cap,big:edge=>bigs.push(edge.length)},event=>seen.push(event.n));
+      assert.deepEqual(seen,[1,3],file.endsWith('.zst')?'compressed':'plain');
+      assert.equal(bigs.length,1);
+    }
+  });
+});

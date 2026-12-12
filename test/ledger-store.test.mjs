@@ -367,3 +367,25 @@ test('a session saved before model totals, with more models than are listed, fol
   assert.equal(other.totalTokens,null,'a lower bound, not a total');
   assert.equal(other.totalTokensAtLeast,35);
 });
+
+test('a stored session from before model totals, with more models than are listed, reads through to the snapshot',()=>withFolder(async folder=>{
+  const db=await openLedgerStore(folder);
+  try {
+    // Frozen (older than the rebuild window) but still listed with its sessions.
+    const date=addDays(TODAY,-20),at=Date.parse(`${date}T17:00:00Z`);
+    const names=['claude-opus-5-5','claude-sonnet-5-5','claude-haiku-4-5','claude-fable-5-2','claude-opus-4-7','claude-sonnet-4-6'];
+    assert.ok(names.length>MAX_SESSION_MODELS);
+    const requests=names.map((model,index)=>({key:`r${index}`,at:at+index*MIN,model,values:[100,0,0,10],agent:null}));
+    writeHistory(db,{...buildLedgerHistory({tools:[{source:claude,sessions:[record('a',at,{requests})],dates:[date]}],joined:{shipped:new Map(),unread:new Set()},timeZone:TIME_ZONE,titles:true}),backfilled:['claude']});
+    // Strip the field, as a day written by an older collector has it.
+    const stored=JSON.parse(db.prepare('SELECT day FROM ledger_days WHERE date=?').get(date).day);
+    for(const model of [...stored.models,...stored.sessions.flatMap(session=>session.models)])delete model.totalTokens;
+    db.prepare('UPDATE ledger_days SET day=? WHERE date=?').run(JSON.stringify(stored),date);
+    const history=cleanLedgerHistory(historyRow(db,{host:'Mac',now:NOW,timeZone:TIME_ZONE,titles:true}),{titles:true});
+    const day=history.days.find(row=>row.date===date);
+    assert.equal(day.frozen,true);
+    const other=day.sessions[0].models.find(row=>row.model==='other');
+    assert.equal(other.totalTokens,null,'Unknown, not NaN');
+    assert.equal(other.totalTokensAtLeast,(names.length-MAX_SESSION_MODELS+1)*10);
+  } finally {db.close();}
+}));
