@@ -35,6 +35,9 @@ Observatory was rebuilt from a full desktop app into a small menu bar companion 
 
 ### Changed
 
+- Claude limits read again after Claude Code added a part to its usage line ("53% used · day 3 of 7 · resets ..."). Observatory now finds the reset part wherever it sits on the line. Before, every read since that change came back unrecognized, and the menu bar showed the time of the last good reading instead of a percent.
+- The menu bar shows the Claude weekly percent for all models, each model's own weekly percent (such as Fable), and the 5-hour percent when the account has one. An old reading keeps its last number, dimmed, and the tooltip says when it was read. The panel lists each model's weekly limit as its own row.
+
 - A forecast range across two days, such as "Claude may run out Fri 11 PM to Sat 12 AM", wraps inside its Limits card on a narrow phone. Before, it ran past the card and the dashboard scrolled sideways at 320 px.
 - A time always names its day, today included: "Wed 4 PM", never "4 PM". The dashboard's read time and computer chips do too.
 - The dashboard's fonts, Geist and Geist Mono, are bundled with it. The page loads nothing from the network.

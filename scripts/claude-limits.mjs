@@ -35,7 +35,26 @@ export function extractClaudeLimits(input,now=Date.now()) {
   if(!Object.keys(record.windows).length)return null;
   const missing=cleanNames(input.notReported);
   if(missing)record.notReported={names:missing.filter(name=>!record.windows[name]),observedAt};
+  const models=cleanModels(input.models,observedAt,observedAt);
+  if(models)record.models=models;
   return record;
+}
+
+// Weekly limits for one model family ("Fable"), from the same read. A name is a short plain word or two, never free text.
+export const MODEL_NAME=/^[A-Za-z][A-Za-z0-9 .-]{0,31}$/;
+const MODELS_KEPT=4;
+function cleanModels(raw,observedAt,now) {
+  if(!Array.isArray(raw))return null;
+  const models=[];
+  for(const entry of raw) {
+    if(!isObject(entry) || typeof entry.name!=='string' || !MODEL_NAME.test(entry.name) || models.some(model=>model.name===entry.name))continue;
+    const at=entry.observedAt ?? observedAt;
+    if(!Number.isSafeInteger(at) || at<=0 || at>now+60)continue;
+    const window=cleanWindow(entry,at);
+    if(window)models.push({name:entry.name,...window,observedAt:at});
+    if(models.length===MODELS_KEPT)break;
+  }
+  return models;
 }
 
 // Window names the latest usage read left out because the account has no such limit right now.
@@ -59,6 +78,8 @@ function cleanStored(raw,now) {
   if(!Object.keys(record.windows).length)return null;
   const missing=isObject(raw.notReported)?cleanNames(raw.notReported.names):null,at=raw.notReported?.observedAt;
   if(missing && Number.isSafeInteger(at) && at>0 && at<=seconds+60)record.notReported={names:missing,observedAt:at};
+  const models=cleanModels(raw.models,null,seconds);
+  if(models?.length)record.models=models;
   return record;
 }
 
@@ -79,6 +100,9 @@ export function mergeClaudeLimits(previous,next,now=Date.now()) {
   }
   const missing=next.notReported ?? (saved.notReported && {...saved.notReported,names:saved.notReported.names.filter(name=>!next.windows[name])});
   if(missing)merged.notReported=missing;
+  // Each read lists every model line it saw, so a read replaces the earlier list. An older read with no list keeps it.
+  const models=Array.isArray(next.models)?next.models:saved.models;
+  if(models?.length)merged.models=models;
   return merged;
 }
 
@@ -150,8 +174,10 @@ export function claudeLimitsSource(stored,{enabled,now=Date.now()}={}) {
     !(missing?.names.includes(name) && missing.observedAt>=window.observedAt));
   if(!live.length)return {...base,status:'unavailable',windows:[]};
   const checked=Math.max(...live.map(([,window])=>window.observedAt));
+  const models=(record.models ?? []).filter(model=>model.resetsAt>seconds).map(model=>({name:model.name,usedPercent:model.usedPercentage,
+    resetsAt:new Date(model.resetsAt*1000).toISOString(),checkedAt:new Date(model.observedAt*1000).toISOString()}));
   return {...base,status:(seconds-checked)*1000<READING_FRESH_MS?'ok':'stale',checkedAt:new Date(checked*1000).toISOString(),
-    ...(missing?.names.length?{notReported:missing.names}:{}),
+    ...(missing?.names.length?{notReported:missing.names}:{}),...(models.length?{models}:{}),
     windows:live.map(([name,window])=>({bucket:'claude',window:name,durationMinutes:windows[name],checkedAt:new Date(window.observedAt*1000).toISOString(),
       remainingPercent:Math.round((100-window.usedPercentage)*10)/10,resetsAt:new Date(window.resetsAt*1000).toISOString()}))};
 }
@@ -164,7 +190,7 @@ export async function readClaudeLimits(runtime,{now=Date.now(),readUsage=readCla
     if(isObject(result) && ['read','not-found','failed','timed-out','unrecognized','signed-out'].includes(result.status)) {
       if(result.status==='read') {
         usageCommand='unrecognized';
-        if(isObject(result.usage))usageCommand=await recordClaudeLimits(runtime,{rate_limits:result.usage.rate_limits,notReported:result.usage.notReported},now)?'read':'unrecognized';
+        if(isObject(result.usage))usageCommand=await recordClaudeLimits(runtime,{rate_limits:result.usage.rate_limits,notReported:result.usage.notReported,models:result.usage.models},now)?'read':'unrecognized';
       } else if(result.usage===null)usageCommand=result.status;
     }
   } catch {usageCommand='failed';}

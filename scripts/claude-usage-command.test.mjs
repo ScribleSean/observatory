@@ -86,13 +86,13 @@ test('comma reset lines return both windows with LF and CRLF endings', () => {
     '75% used · resets Oct 16, 6pm (America/New_York)');
   for(const ending of ['\n','\r\n'])assert.deepEqual(parseClaudeUsage(envelope(result.replaceAll('\n',ending)),now),
     {rate_limits:{five_hour:{used_percentage:23,resets_at:Date.parse('2026-10-14T03:09:00Z')/1000},
-      seven_day:{used_percentage:75,resets_at:Date.parse('2026-10-16T22:00:00Z')/1000}},notReported:[]});
+      seven_day:{used_percentage:75,resets_at:Date.parse('2026-10-16T22:00:00Z')/1000}},notReported:[],models:[]});
 });
 
-test('the two limit lines become status line fields and nothing else is kept', () => {
+test('the limit lines become status line fields and nothing else is kept', () => {
   const parsed=parseClaudeUsage(envelope(),now);
   assert.deepEqual(parsed,{rate_limits:{five_hour:{used_percentage:23,resets_at:Date.parse('2026-10-14T03:09:00Z')/1000},
-    seven_day:{used_percentage:75,resets_at:Date.parse('2026-10-16T22:00:00Z')/1000}},notReported:[]});
+    seven_day:{used_percentage:75,resets_at:Date.parse('2026-10-16T22:00:00Z')/1000}},notReported:[],models:[]});
   assert.doesNotMatch(JSON.stringify(parsed),/synthetic|requests|sessions/);
 });
 
@@ -216,6 +216,27 @@ test('a usage text without the session line lists it as not reported, and the co
   assert.equal(signedOut(envelope(summary)),true);
   assert.equal(signedOut(envelope(text())),false);
   assert.equal(signedOut({...envelope(summary),local_command:'cost'}),false);
+});
+
+test('extra parts on a usage line, such as the day of the week, do not hide the reading', () => {
+  const now=Date.parse('2026-12-14T16:40:00Z');
+  const result=`You are currently using your subscription to power your Claude Code usage\n\nCurrent week (all models): 53% used · day 3 of 7 · resets Dec 18 at 5pm (America/New_York)\nCurrent week (Fable): 67% used · resets Dec 18 at 5pm (America/New_York)\n\nWhat's contributing to your usage?\nLast 24h · 804 requests · 10 sessions\n  57%  Start fresh when you switch tasks · run /clear`;
+  const parsed=parseClaudeUsage(envelope(result),now);
+  const reset=Date.parse('2026-12-18T22:00:00Z')/1000;
+  assert.deepEqual(parsed.rate_limits,{seven_day:{used_percentage:53,resets_at:reset}});
+  assert.deepEqual(parsed.notReported,['five_hour']);
+  assert.deepEqual(parsed.models,[{name:'Fable',used_percentage:67,resets_at:reset}]);
+  // The reset may come before the other parts too.
+  assert.equal(parseClaudeUsage(envelope(text('23% used · resets Oct 13 at 11:09pm (America/New_York) · day 1 of 1')),Date.parse('2026-10-13T22:20:00Z')).rate_limits.five_hour.used_percentage,23);
+});
+
+test('model lines are read only with the all-models line, at most four, and never from the advice below them', () => {
+  const now=Date.parse('2026-12-14T16:40:00Z');
+  const line=name=>`Current week (${name}): 10% used · resets Dec 18 at 5pm (America/New_York)`;
+  assert.equal(parseClaudeUsage(envelope(line('Fable')),now),null);
+  const many=['Current week (all models): 20% used · resets Dec 18 at 5pm (America/New_York)',...['A','B','C','D','E','A'].map(line),
+    '  Current week (Indented): 5% used · resets Dec 18 at 5pm (America/New_York)','Current week (bad(name)): 5% used'].join('\n');
+  assert.deepEqual(parseClaudeUsage(envelope(many),now).models.map(model=>model.name),['A','B','C','D']);
 });
 
 test('the repeated hour is refused in zones more than 12 hours ahead of UTC', () => {

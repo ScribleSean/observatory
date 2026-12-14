@@ -208,3 +208,35 @@ test('the tick writes glance.json, and removes it when the glance cannot be made
     await assert.rejects(access(file),{code:'ENOENT'});
   });
 });
+
+test('the icon readout leads with the Claude week, then each model, then the 5-hour limit, and a model gets its own row', () => {
+  const combined=fixture();
+  combined.view.claudeLimits.models=[{name:'Fable',usedPercent:88,resetsAt:iso(claudeWeek),checkedAt:iso(now-2*60000)},
+    {name:'Gone',usedPercent:5,resetsAt:iso(now-1),checkedAt:iso(now-2*60000)}];
+  const view=glanceView(combined,{now,timeZone});
+  assert.deepEqual(view.icon.readout,[
+    {id:'week',label:'Week',short:'W',percent:64,text:'64%',tone:'normal'},
+    {id:'model:fable',label:'Fable',short:'F',percent:88,text:'88%',tone:'low'},
+    {id:'session',label:'5h',short:'5h',percent:41,text:'41%',tone:'normal'},
+  ]);
+  // The model's row comes first in the list, with the all-models reset words since it resets with that window.
+  assert.deepEqual(view.limits.slice(0,2).map(row=>[row.name,row.percent,row.resets,row.tone,row.asOf]),[
+    ['Claude Fable weekly','88%','Thu 8:45 AM','low',null],['Claude 5-hour','41%','Tue 4:15 PM','normal',null]]);
+  // An old model reading keeps its number, dimmed and dated.
+  combined.view.claudeLimits.models[0].checkedAt=iso(now-3*H);
+  const old=glanceView(combined,{now,timeZone});
+  assert.equal(old.icon.readout[1].tone,'muted');
+  assert.equal(old.icon.readout[1].text,'88%');
+  assert.match(old.limits[0].asOf,/^as of /);
+  // Without the field (an older snapshot) there is no model, and nothing breaks.
+  delete combined.view.claudeLimits.models;
+  assert.deepEqual(glanceView(combined,{now,timeZone}).icon.readout.map(entry=>entry.id),['week','session']);
+});
+
+test('an old Claude reading shows its last percent beside the icon, never the time it was read', () => {
+  const view=glanceView(fixture({age:3*H}),{now,timeZone});
+  assert.equal(view.icon.state,'stale');
+  assert.match(view.icon.text,/^\d+%$/);
+  assert.match(view.icon.tip,/^Last read /);
+  assert.ok(view.icon.readout.every(entry=>entry.tone==='muted'));
+});
