@@ -7,7 +7,10 @@ import path from 'node:path';
 import {claudeEnvironment} from '../lib/claude-env.mjs';
 
 const months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-const lines={five_hour:/^Current session: (\d{1,3})% used(?: · resets (.+))?$/m,seven_day:/^Current week \(all models\): (\d{1,3})% used(?: · resets (.+))?$/m};
+// "23% used · resets Oct 13 at 11:09pm (Zone)". Newer Claude Code puts other " · " segments around the reset (for example
+// "day 3 of 7"), so the reset is whichever segment starts with "resets ".
+const lines={five_hour:/^Current session: (\d{1,3})% used((?: · .*)?)$/m,seven_day:/^Current week \(all models\): (\d{1,3})% used((?: · .*)?)$/m};
+const resetText=tail=>tail.split(' · ').find(part=>part.startsWith('resets '))?.slice('resets '.length).trim();
 
 function offsetMinutes(instant,timeZone) {
   const parts=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone,hourCycle:'h23',year:'numeric',month:'numeric',day:'numeric',
@@ -55,7 +58,7 @@ export function parseClaudeUsage(envelope,now=Date.now()) {
     const match=pattern.exec(envelope.result);
     // Claude Code leaves a line out when the account has no such limit right now.
     if(!match) {notReported.push(name);continue;}
-    const used=Number(match[1]),resets=parseResetTime(match[2],now);
+    const used=Number(match[1]),resets=parseResetTime(resetText(match[2]),now);
     if(used>100 || resets===null || resets<=Math.floor(now/1000))continue;
     rate_limits[name]={used_percentage:used,resets_at:resets};
   }

@@ -89,6 +89,17 @@ test('comma reset lines return both windows with LF and CRLF endings', () => {
       seven_day:{used_percentage:75,resets_at:Date.parse('2026-10-16T22:00:00Z')/1000}},notReported:[]});
 });
 
+test('extra segments between used and resets, such as the day of the week, still read', () => {
+  // Claude Code 2.1.339 prints "53% used · day 3 of 7 · resets …" on some reads. A segment after the reset is ignored too.
+  const result=text('23% used · resets Oct 13 at 11:09pm (America/New_York) · 2h left',
+    '75% used · day 3 of 7 · resets Oct 16 at 6pm (America/New_York)');
+  assert.deepEqual(parseClaudeUsage(envelope(result),now),
+    {rate_limits:{five_hour:{used_percentage:23,resets_at:Date.parse('2026-10-14T03:09:00Z')/1000},
+      seven_day:{used_percentage:75,resets_at:Date.parse('2026-10-16T22:00:00Z')/1000}},notReported:[]});
+  // Without a reset segment the line is present but unreadable, as before.
+  assert.equal(parseClaudeUsage(envelope(text('23% used · day 1 of 1','75% used · day 3 of 7')),now),null);
+});
+
 test('the two limit lines become status line fields and nothing else is kept', () => {
   const parsed=parseClaudeUsage(envelope(),now);
   assert.deepEqual(parsed,{rate_limits:{five_hour:{used_percentage:23,resets_at:Date.parse('2026-10-14T03:09:00Z')/1000},
