@@ -58,7 +58,32 @@ const GLANCES = {
     running: { title: 'Running now', count: 12, ratePerHour: 12.4, summary: '12 sessions, 12.4% per hour', sessions: [
       { title: 'Builder: a very long session title that cannot fit on one line of the panel', machine: 'Second computer', ratePerHour: 9.9, rate: '9.9%/h' }] },
     updated: 'Updated 12:08 PM' },
+  // The readout leads the panel: the week, one model's week and the 5-hour window, the last two low. The model's row
+  // says nothing its number does not, so the list leaves it out. The 5-hour row has a reset of its own, which goes
+  // under its number.
+  'three numbers lead the panel': { ...base,
+    icon: { ...base.icon, state: 'over-pace', text: '53%', tip: '53% used', readout: [
+      { id: 'week', label: 'Week', short: 'W', percent: 53, text: '53%', tone: 'normal' },
+      { id: 'model:fable', label: 'Fable', short: 'F', percent: 100, text: '100%', tone: 'out' },
+      { id: 'session', label: '5h', short: '5h', percent: 88, text: '88%', tone: 'low' }] },
+    headline: { engine: 'claude', text: 'Claude weekly has room to the reset.', tone: 'room', used: '53% of the week used', resets: 'Resets Fri 5 PM', fraction: 0.53 },
+    limits: [limit('claude', 'Claude Fable weekly', '100%', 1, 'Fri 5 PM', { tone: 'out' }), limit('claude', 'Claude 5-hour', '88%', 0.88, '4:10 PM', { tone: 'low' }),
+      limit('codex', 'Codex 5-hour', '12%', 0.12, '3:30 PM')] },
+  // A reading with no number, and a model row that keeps its place in the list because its value is an old one.
+  'a number of the readout is Unknown': { ...base,
+    icon: { ...base.icon, readout: [
+      { id: 'week', label: 'Week', short: 'W', percent: 54, text: '54%', tone: 'muted' },
+      { id: 'model:fable', label: 'Fable', short: 'F', percent: null, text: 'Unknown', tone: 'muted' }] },
+    headline: { engine: null, text: 'Claude has no current reading.', tone: 'unknown', used: '54% of the week used, as of Tue 9:50 AM', resets: 'Resets Fri 5 PM', fraction: 0.54 },
+    limits: [limit('claude', 'Claude Fable weekly', '61%', 0.61, 'Fri 5 PM', { tone: 'muted', asOf: 'as of Tue 9:50 AM' })] },
 };
+
+// The rule of PanelState.folded in Glance.swift: a Claude row is left out of the list when a reading of the readout
+// already says all of it (its name holds the reading's label, the value is the same and it has no date of its own).
+const folded = (glance, row) => (glance.icon.readout ?? []).some(reading => {
+  const word = reading.id.startsWith('model:') ? reading.label.toLowerCase() : reading.id === 'session' ? '5-hour' : null;
+  return word && row.engine === 'claude' && !row.asOf && row.percent === reading.text && row.name.toLowerCase().split(' ').includes(word);
+});
 
 // Parts of one row: "limit.0.name" belongs to "limit.0", "footer.open" to "footer", "used" and "resets" to the head line.
 const group = name => /^(limit|session)\.\d+\./.test(name) ? name.split('.').slice(0, 2).join('.')
@@ -84,12 +109,18 @@ test('no part of the panel is drawn over another or outside it, at any text size
         const { width, height, frames } = JSON.parse(await readFile(output, 'utf8'));
         const at = `${name}, text x${scale}`;
         // The parts the panel always has: a missing one means the layout was not measured, which must not pass.
-        const needed = ['headline', 'used', 'footer.open', 'footer.updated', ...glance.limits.flatMap((_, index) => ['name', 'bar', 'value'].map(part => `limit.${index}.${part}`))];
+        // The Mac panel leads with the readout and lists every limit the readout does not already give. The Windows
+        // panel lists every limit.
+        const mac = process.platform === 'darwin';
+        const needed = ['headline', 'used', 'footer.open', 'footer.updated',
+          ...glance.limits.flatMap((row, index) => mac && folded(glance, row) ? [] : ['name', 'bar', 'value'].map(part => `limit.${index}.${part}`)),
+          ...(mac ? (glance.icon.readout ?? []).flatMap((_, index) => ['label', 'value', 'bar'].map(part => `readout.${index}.${part}`)) : [])];
         for (const part of needed) if (!frames[part]) problems.push(`${at}: ${part} was not laid out`);
+        if (mac) glance.limits.forEach((row, index) => { if (folded(glance, row) && frames[`limit.${index}.name`]) problems.push(`${at}: limit.${index} is in the readout and in the list`); });
         for (const [part, box] of Object.entries(frames)) {
           if (box[0] < -0.5 || box[0] + box[2] > width + 0.5 || box[1] < -0.5 || box[1] + box[3] > height + 0.5)
             problems.push(`${at}: ${part} leaves the panel (${box.map(Math.round)} in ${width} by ${height})`);
-          if (/\.(name|bar|value|asOf)$|^(headline|used)$/.test(part) && !(box[2] > 0.5 && box[3] > 0.5)) problems.push(`${at}: ${part} has no size`);
+          if (/\.(name|bar|value|asOf|label|foot)$|^(headline|used)$/.test(part) && !(box[2] > 0.5 && box[3] > 0.5)) problems.push(`${at}: ${part} has no size`);
           if (part.endsWith('.bar') && box[2] < 12) problems.push(`${at}: ${part} is ${box[2]} wide`);
         }
         const parts = Object.entries(frames);

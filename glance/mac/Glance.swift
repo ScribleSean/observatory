@@ -25,6 +25,18 @@ struct LimitRow: Identifiable, Equatable {
   var label: String { [name, percent == "Unknown" || percent == "Off" ? percent : "\(percent) used", resets.map { "resets \($0)" }, asOf].compactMap { $0 }.joined(separator: ", ") }
 }
 
+// One number of the readout (glance.json "icon.readout", lib/glance-view.mjs): the week for all models, then each
+// model's week, then the 5-hour window. The menu bar item and the top of the panel both lead with these.
+struct Reading: Identifiable, Equatable {
+  let id: String
+  let label: String
+  let short: String
+  let percent: Double?
+  let text: String
+  let tone: String
+  var words: String { text.hasSuffix("%") ? "\(label) \(text) used" : "\(label) \(text)" }
+}
+
 struct SessionRow: Identifiable, Equatable {
   let id: Int
   let title: String
@@ -91,6 +103,8 @@ struct PanelState: Equatable {
   var iconTip = "Unknown"
   var iconStale: StaleIcon?
   var accent = false
+  // Empty with an older glance.json or the combined.json fallback. The panel then leads with the forecast as before.
+  var readout: [Reading] = []
   var signIn: SignInRow?
   // The sign-in's own line from sign-in.json while it runs, or how a recent one failed.
   var signInMessage: String?
@@ -125,6 +139,30 @@ struct PanelState: Equatable {
     return (icon, iconFraction, iconText, iconTip)
   }
   var empty: Bool { headline == nil && limits.isEmpty }
+
+  // The readout to draw now. Once glance.json is older than a snapshot may be, every number is an old reading.
+  var shownReadout: [Reading] {
+    old ? readout.map { Reading(id: $0.id, label: $0.label, short: $0.short, percent: $0.percent, text: $0.text, tone: "muted") } : readout
+  }
+
+  // The limit row a reading stands for, when the reading says everything the row would: a Claude row whose name holds
+  // the reading's label as a word ("Fable" in "Claude Fable weekly", or "5-hour" for the 5-hour window), with the
+  // same value and no date of its own. The panel leaves that row out of its list. The week has no row to fold.
+  func folded(_ reading: Reading) -> LimitRow? {
+    let word = reading.id.hasPrefix("model:") ? reading.label.lowercased() : reading.id == "session" ? "5-hour" : ""
+    if word.isEmpty { return nil }
+    return limits.first { $0.engine == "claude" && $0.asOf == nil && $0.percent == reading.text
+      && $0.name.lowercased().split(separator: " ").contains(Substring(word)) }
+  }
+  var listed: [LimitRow] {
+    let gone = Set(readout.compactMap { folded($0)?.id })
+    return limits.filter { !gone.contains($0.id) }
+  }
+  // A folded row's reset time, when it is not the one the head line already gives.
+  func foot(_ reading: Reading) -> String? {
+    guard let reset = folded(reading)?.resets, !(resets ?? "").hasSuffix(reset) else { return nil }
+    return reset
+  }
 
   static func date(_ value: Any?) -> Date? {
     guard let text = value as? String else { return nil }
@@ -191,6 +229,12 @@ struct PanelState: Equatable {
         state.iconStale = StaleIcon(fraction: share(stale["fraction"]), text: text, tip: stale["tip"] as? String ?? text)
       }
       state.accent = icon["accent"] as? Bool == true
+    }
+    state.readout = ((json["icon"] as? [String: Any])?["readout"] as? [[String: Any]] ?? []).compactMap { row in
+      guard let id = row["id"] as? String, let label = row["label"] as? String else { return nil }
+      let percent = number(row["percent"])
+      return Reading(id: id, label: label, short: row["short"] as? String ?? label, percent: percent,
+                     text: row["text"] as? String ?? "Unknown", tone: row["tone"] as? String ?? "muted")
     }
     if let sign = json["signIn"] as? [String: Any], let text = sign["text"] as? String {
       state.signIn = SignInRow(here: sign["here"] as? Bool == true, text: text, button: sign["button"] as? String ?? SignInRow.fallback.button,
@@ -400,28 +444,35 @@ struct PanelView: View {
   }
 
   @ViewBuilder func content(_ state: PanelState, _ palette: Palette) -> some View {
-    VStack(alignment: .leading, spacing: 5) {
-      Text(state.headline ?? "Unknown").font(font(14.5, .semibold)).fixedSize(horizontal: false, vertical: true).measured("headline")
-      Group {
-        if let resets = state.resets {
-          pair(Text(state.used ?? "").measured("used"), Text(resets).measured("resets"))
-        } else {
-          Text(state.used ?? "").fixedSize(horizontal: false, vertical: true).measured("used")
+    if state.readout.isEmpty {
+      VStack(alignment: .leading, spacing: 5) {
+        Text(state.headline ?? "Unknown").font(font(14.5, .semibold)).fixedSize(horizontal: false, vertical: true).measured("headline")
+        headLine(state).font(font(12)).foregroundStyle(palette.muted)
+        bar(state.fraction, tone(state, palette), palette, height: 6).padding(.top, 3)
+      }
+      .accessibilityElement(children: .combine)
+    } else {
+      // The numbers lead: the week, each model's week and the 5-hour window. The reset and the forecast follow.
+      VStack(alignment: .leading, spacing: 9) {
+        readoutView(state, palette)
+        VStack(alignment: .leading, spacing: 4) {
+          headLine(state).font(font(12)).foregroundStyle(palette.muted)
+          Text(state.headline ?? "Unknown").font(font(13, .medium)).fixedSize(horizontal: false, vertical: true).measured("headline")
         }
       }
-      .font(font(12)).foregroundStyle(palette.muted)
-      bar(state.fraction, tone(state, palette), palette, height: 6).padding(.top, 3)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel((state.readout.map(\.words) + [state.resets, state.headline].compactMap { $0 }).joined(separator: ", "))
     }
-    .accessibilityElement(children: .combine)
     signInView(state, palette)
-    if !state.limits.isEmpty {
+    let limits = state.listed
+    if !limits.isEmpty {
       Divider()
       // One line per limit, in a grid so the bars, values and resets line up and each column is as wide as its longest
       // text. When that does not fit the panel (long values or large text), each limit takes two lines instead: its
       // name and bar, then its value and reset. Values are never cut. A long name is cut with an ellipsis.
       ViewThatFits(in: .horizontal) {
         Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 7) {
-          ForEach(state.limits) { row in
+          ForEach(limits) { row in
             GridRow(alignment: .center) {
               Circle().fill(palette.provider(row.engine)).frame(width: 7, height: 7).accessibilityHidden(true)
               // The name's ideal width is capped, so one long name is cut short rather than sending every row to two lines.
@@ -446,7 +497,7 @@ struct PanelView: View {
           }
         }
         VStack(alignment: .leading, spacing: 7) {
-          ForEach(state.limits) { row in
+          ForEach(limits) { row in
             VStack(alignment: .leading, spacing: 2) {
               HStack(spacing: 8) {
                 Circle().fill(palette.provider(row.engine)).frame(width: 7, height: 7)
@@ -506,6 +557,78 @@ struct PanelView: View {
       }
       .fixedSize(horizontal: false, vertical: true)
       .accessibilityElement(children: .combine)
+    }
+  }
+
+  @ViewBuilder func headLine(_ state: PanelState) -> some View {
+    if let resets = state.resets {
+      pair(Text(state.used ?? "").measured("used"), Text(resets).measured("resets"))
+    } else {
+      Text(state.used ?? "").fixedSize(horizontal: false, vertical: true).measured("used")
+    }
+  }
+
+  func readingTone(_ reading: Reading, _ palette: Palette) -> Color {
+    reading.tone == "out" ? palette.error : reading.tone == "low" ? palette.warning : reading.tone == "muted" ? palette.muted : palette.text
+  }
+
+  // The number large and its percent sign small beside it. A reading with no number says so in words.
+  func figure(_ reading: Reading, _ size: CGFloat, _ palette: Palette) -> Text {
+    guard reading.text.hasSuffix("%") else { return Text(reading.text).font(font(15, .medium)).foregroundColor(palette.muted) }
+    let sign = Text("%").font(font((size * 0.5).rounded(), .medium)).foregroundColor(reading.tone == "normal" ? palette.muted : readingTone(reading, palette))
+    return Text("\(Text(String(reading.text.dropLast())).font(font(size, .semibold)).foregroundColor(readingTone(reading, palette)))\(sign)").monospacedDigit()
+  }
+
+  func readingBar(_ reading: Reading, _ state: PanelState, _ palette: Palette) -> some View {
+    let color = reading.tone == "normal" ? (state.old ? palette.muted : palette.provider(state.headEngine ?? "claude")) : readingTone(reading, palette)
+    return bar(reading.percent.map { $0 / 100 }, color, palette, height: 4)
+  }
+
+  func readingLabel(_ reading: Reading, _ palette: Palette) -> some View {
+    Text(reading.label.uppercased()).font(font(10.5, .semibold)).kerning(0.6).foregroundStyle(palette.muted).fixedSize()
+  }
+
+  // One column per reading: its label, the number, a bar and, for a window with its own reset, that time. The week is
+  // set larger than the rest. When the columns do not fit (large text), each reading takes a line of its own.
+  func readoutView(_ state: PanelState, _ palette: Palette) -> some View {
+    let readings = Array(state.readout.enumerated())
+    let feet = readings.contains { state.foot($0.element) != nil }
+    func size(_ index: Int) -> CGFloat { index == 0 ? 30 : 22 }
+    return ViewThatFits(in: .horizontal) {
+      Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 2) {
+        GridRow {
+          ForEach(readings, id: \.element.id) { index, reading in readingLabel(reading, palette).measured("readout.\(index).label") }
+        }
+        GridRow(alignment: .firstTextBaseline) {
+          ForEach(readings, id: \.element.id) { index, reading in
+            figure(reading, size(index), palette).fixedSize().measured("readout.\(index).value")
+          }
+        }
+        GridRow {
+          ForEach(readings, id: \.element.id) { index, reading in
+            readingBar(reading, state, palette).frame(minWidth: 24, maxWidth: .infinity).padding(.top, 2).measured("readout.\(index).bar")
+          }
+        }
+        if feet {
+          GridRow {
+            ForEach(readings, id: \.element.id) { index, reading in
+              Text(state.foot(reading).map { "Resets \($0)" } ?? " ").font(font(11.5)).foregroundStyle(palette.muted).fixedSize().measured("readout.\(index).foot")
+            }
+          }
+        }
+      }
+      VStack(alignment: .leading, spacing: 8) {
+        ForEach(readings, id: \.element.id) { index, reading in
+          VStack(alignment: .leading, spacing: 2) {
+            readingLabel(reading, palette).measured("readout.\(index).label")
+            figure(reading, size(index), palette).fixedSize(horizontal: false, vertical: true).measured("readout.\(index).value")
+            readingBar(reading, state, palette).padding(.top, 2).measured("readout.\(index).bar")
+            if let foot = state.foot(reading) {
+              Text("Resets \(foot)").font(font(11.5)).foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true).measured("readout.\(index).foot")
+            }
+          }
+        }
+      }
     }
   }
 
@@ -695,23 +818,116 @@ enum Mark {
     drawMark(m: side, height: side, state: state, fraction: fraction, ink: ink, mark: mark)
   }
 
-  // The menu bar item: the icon at 18 and the number beside it in one style. The template variant is black with alpha
-  // only, so the system tints it for every menu bar. The accent variant picks its colors for the bar it is drawn on.
-  static func menuBar(state: State, fraction: Double?, text: String, accent: Bool) -> NSImage {
-    let side = menuBarSide
-    let font = NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .medium)
-    let label = NSAttributedString(string: text, attributes: [.font: font])
-    let width = (side + gap + label.size().width).rounded(.up)
+  // The menu bar item is this tall, so two small lines fit beside the mark. The mark keeps its 18 points, centered.
+  static let barHeight: CGFloat = 20
+  static let smallSize: CGFloat = 9.5
+  static let labelSize: CGFloat = 8.5
+  static let labelAlpha: CGFloat = 0.62
+  static let groupSpace: CGFloat = 7
+  static let chipPad: CGFloat = 2.5
+  static let tickWidth: CGFloat = 3
+  static let tickRoom: CGFloat = 5
+  static let warnDark: UInt32 = 0xe2b866
+  static let warnLight: UInt32 = 0x94620f
+  static let errorDark: UInt32 = 0xe58a80
+  static let errorLight: UInt32 = 0xa23b32
+
+  // The menu bar item: the mark, the week's number beside it, then the other numbers of the readout small. One other
+  // number sits under its name ("Fable" over "67%"). Two or more make rows of a short name and a number ("F 67" over
+  // "5h 88"), two rows to a column. A reading with no number is left out here (the panel and the tooltip say Unknown).
+  // The template variant is black with alpha only, so the system tints it for every menu bar, and a tone cannot be a
+  // color there: a low number is bold with a dot before it, a spent one is bold and cut out of a filled chip. The accent
+  // variant draws the same shapes in the warning and error colors of the bar it is drawn on.
+  static func menuBar(state: State, fraction: Double?, text: String, accent: Bool, readout: [Reading] = []) -> NSImage {
+    let side = menuBarSide, height = barHeight
     let live = state == .onPace || state == .overPace
-    let image = NSImage(size: NSSize(width: width, height: side), flipped: false) { _ in
+    func digits(_ size: CGFloat, _ tone: String, _ weight: NSFont.Weight) -> NSFont { .monospacedDigitSystemFont(ofSize: size, weight: tone == "low" || tone == "out" ? .bold : weight) }
+    func wide(_ text: String, _ font: NSFont) -> CGFloat { NSAttributedString(string: text, attributes: [.font: font]).size().width }
+    let leadTone = live ? readout.first { $0.id == "week" }?.tone ?? "normal" : "muted"
+    let leadFont = digits(fontSize, leadTone, .medium)
+    let labelFont = NSFont.systemFont(ofSize: labelSize, weight: .semibold)
+    let others = readout.filter { $0.id != "week" && $0.percent != nil }
+    let stacked = others.count == 1
+    let cells = others.map { reading -> (label: String, value: String, tone: String) in
+      let bare = !stacked && reading.text.hasSuffix("%") ? String(reading.text.dropLast()) : reading.text
+      return (stacked ? reading.label : reading.short, bare, live ? reading.tone : "muted")
+    }
+    // Where everything goes, left to right. A chip needs room around its number, and a low reading a dot before it.
+    func room(_ tone: String) -> CGFloat { tone == "out" ? chipPad : 0 }
+    func tick(_ tone: String) -> CGFloat { tone == "low" ? tickRoom : 0 }
+    var ticks: [(rect: NSRect, tone: String)] = []
+    let leadX = side + gap + room(leadTone) + tick(leadTone)
+    func dot(_ x: CGFloat, _ center: CGFloat) -> NSRect { NSRect(x: x, y: center - tickWidth / 2, width: tickWidth, height: tickWidth) }
+    if leadTone == "low" { ticks.append((dot(side + gap, height / 2), leadTone)) }
+    var x = leadX + wide(text, leadFont) + room(leadTone)
+    var placed: [(text: String, font: NSFont, x: CGFloat, center: CGFloat, tone: String?)] = []
+    let top = height * 0.75, bottom = height * 0.25
+    if stacked, let cell = cells.first {
+      let font = digits(smallSize, cell.tone, .semibold), pad = room(cell.tone)
+      x += groupSpace
+      if cell.tone == "low" { ticks.append((dot(x, bottom), cell.tone)) }
+      placed.append((cell.label, labelFont, x, top, nil))
+      placed.append((cell.value, font, x + pad + tick(cell.tone), bottom, cell.tone))
+      x += max(wide(cell.label, labelFont), wide(cell.value, font) + 2 * pad + tick(cell.tone))
+    } else {
+      for start in stride(from: 0, to: cells.count, by: 2) {
+        let column = Array(cells[start..<min(start + 2, cells.count)])
+        let pad = column.map { room($0.tone) }.max() ?? 0, before = column.map { tick($0.tone) }.max() ?? 0
+        let labels = column.map { wide($0.label, labelFont) }.max() ?? 0
+        let values = column.map { wide($0.value, digits(smallSize, $0.tone, .semibold)) }.max() ?? 0
+        x += groupSpace
+        for (row, cell) in column.enumerated() {
+          let font = digits(smallSize, cell.tone, .semibold), center = column.count == 1 ? height / 2 : row == 0 ? top : bottom
+          if cell.tone == "low" { ticks.append((dot(x, center), cell.tone)) }
+          placed.append((cell.label, labelFont, x + before, center, nil))
+          placed.append((cell.value, font, x + before + labels + 3 + pad + values - wide(cell.value, font), center, cell.tone))
+        }
+        x += before + labels + 3 + values + 2 * pad
+      }
+    }
+    let image = NSImage(size: NSSize(width: x.rounded(.up), height: height), flipped: false) { _ in
       let dark = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
       let ink: NSColor = accent && dark ? .white : .black
       let tone = color(dark ? accentDark : accentLight)
+      let lift = NSAffineTransform()
+      lift.translateX(by: 0, yBy: (height - side) / 2)
+      NSGraphicsContext.saveGraphicsState()
+      lift.concat()
       drawGlance(side: side, state: state, fraction: fraction, ink: ink, mark: accent && live ? tone : ink)
-      let number = accent && state == .overPace ? tone : ink.withAlphaComponent(live ? 1 : textDim)
-      let size = label.size()
-      NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: number])
-        .draw(at: NSPoint(x: side + gap, y: ((side - size.height) / 2).rounded()))
+      NSGraphicsContext.restoreGraphicsState()
+      // Text set by the middle of its digits, so two fonts on one row line up.
+      func write(_ text: String, _ font: NSFont, x: CGFloat, center: CGFloat, color: NSColor, name: String?) {
+        let origin = NSPoint(x: x, y: center - font.capHeight / 2 + font.descender)
+        let half = min(font.capHeight / 2 + 2, height / 4 - 0.25)
+        let chip = NSRect(x: x - chipPad, y: center - half, width: wide(text, font) + 2 * chipPad, height: 2 * half)
+        if name == "out" {
+          color.setFill()
+          NSBezierPath(roundedRect: chip, xRadius: 2.5, yRadius: 2.5).fill()
+          NSGraphicsContext.current?.cgContext.setBlendMode(.destinationOut)
+          NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.black]).draw(at: origin)
+          NSGraphicsContext.current?.cgContext.setBlendMode(.normal)
+          return
+        }
+        NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color]).draw(at: origin)
+      }
+      func paint(_ name: String, lead: Bool) -> NSColor {
+        if name == "muted" { return ink.withAlphaComponent(textDim) }
+        if accent && name == "out" { return color(dark ? errorDark : errorLight) }
+        if accent && name == "low" { return color(dark ? warnDark : warnLight) }
+        return accent && lead && state == .overPace ? tone : ink
+      }
+      write(text, leadFont, x: leadX, center: height / 2, color: paint(leadTone, lead: true), name: leadTone)
+      for mark in ticks {
+        paint(mark.tone, lead: false).setFill()
+        NSBezierPath(roundedRect: mark.rect, xRadius: tickWidth / 2, yRadius: tickWidth / 2).fill()
+      }
+      for part in placed {
+        if let name = part.tone {
+          write(part.text, part.font, x: part.x, center: part.center, color: paint(name, lead: false), name: name)
+        } else {
+          write(part.text, part.font, x: part.x, center: part.center, color: ink.withAlphaComponent(live ? labelAlpha : labelAlpha * textDim), name: nil)
+        }
+      }
       return true
     }
     image.isTemplate = !accent
@@ -936,11 +1152,14 @@ final class Glance: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let current = state.notice == .none && !state.old && !state.empty
     // The icon and its number, as glance.json says. The state is in the icon, so the button is never greyed out.
     let icon = state.shownIcon
-    item.button?.image = Mark.menuBar(state: icon.state, fraction: icon.fraction, text: icon.text, accent: state.accent)
+    let readout = state.shownReadout
+    // Every number in words, the ones with no reading too.
+    let numbers = readout.isEmpty ? "" : readout.map(\.words).joined(separator: ", ") + "\n"
+    item.button?.image = Mark.menuBar(state: icon.state, fraction: icon.fraction, text: icon.text, accent: state.accent, readout: readout)
     item.button?.title = ""
     item.button?.imagePosition = .imageOnly
-    item.button?.setAccessibilityLabel("Observatory, " + icon.tip)
-    item.button?.toolTip = icon.tip + "\n" + (current ? state.headline ?? state.menu ?? "Observatory" : "Observatory: not updated recently")
+    item.button?.setAccessibilityLabel((["Observatory", icon.tip] + readout.map(\.words)).joined(separator: ", "))
+    item.button?.toolTip = numbers + icon.tip + "\n" + (current ? state.headline ?? state.menu ?? "Observatory" : "Observatory: not updated recently")
     fitPanel()
   }
 
@@ -1089,7 +1308,7 @@ func textScale(_ all: [String]) -> CGFloat {
   let state = Glance.state(glance: json, combined: { json }, now: now) ?? PanelState(notice: .collecting)
   let icon = state.shownIcon
   let bars: [(accent: Bool, dark: Bool)] = [(false, false), (false, true), (true, false), (true, true)]
-  let images = bars.map { Mark.menuBar(state: icon.state, fraction: icon.fraction, text: icon.text, accent: $0.accent) }
+  let images = bars.map { Mark.menuBar(state: icon.state, fraction: icon.fraction, text: icon.text, accent: $0.accent, readout: state.shownReadout) }
   let cell = NSSize(width: (images.map(\.size.width).max() ?? 18) + 16, height: 26)
   let scale = 2
   guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(cell.width) * scale, pixelsHigh: Int(cell.height) * 4 * scale,
@@ -1102,7 +1321,7 @@ func textScale(_ all: [String]) -> CGFloat {
     let row = NSRect(x: 0, y: CGFloat(3 - index) * cell.height, width: cell.width, height: cell.height)
     (bar.dark ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.93, alpha: 1)).setFill()
     row.fill()
-    let image = images[index], box = NSRect(x: 8, y: row.minY + 4, width: image.size.width, height: image.size.height)
+    let image = images[index], box = NSRect(x: 8, y: row.minY + (cell.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
     NSAppearance(named: bar.dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance {
       if image.isTemplate {
         // The system draws a template image in the bar's text color, keeping its alpha.
