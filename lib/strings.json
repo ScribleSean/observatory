@@ -121,7 +121,11 @@
     "signIn": "Sign in",
     "thisComputer": "this computer",
     "signInTip": "Sign in from the panel. Claude is signed out on this computer.",
-    "signInTipElsewhere": "Run claude auth login --claudeai on {name}. Claude is signed out there."
+    "signInTipElsewhere": "Run claude auth login --claudeai on {name}. Claude is signed out there.",
+    "readoutWeek": "Week",
+    "readoutWeekShort": "W",
+    "readoutSession": "5h",
+    "modelWeekly": "{engine} {model} weekly"
   },
   "ledger": {
     "fanout": "{title} fanned out to {count} subagents and took {share} of the week. Nothing landed on main.",

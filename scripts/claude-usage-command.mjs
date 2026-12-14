@@ -7,7 +7,13 @@ import path from 'node:path';
 import {claudeEnvironment} from '../lib/claude-env.mjs';
 
 const months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-const lines={five_hour:/^Current session: (\d{1,3})% used(?: · resets (.+))?$/m,seven_day:/^Current week \(all models\): (\d{1,3})% used(?: · resets (.+))?$/m};
+// Each line is "<name>: N% used", then any number of " · " parts. Claude Code adds parts over time ("day 3 of 7"), so
+// the reset is the part that starts with "resets " wherever it sits, and the other parts are ignored.
+const lines={five_hour:/^Current session: (\d{1,3})% used((?: · [^·\n]+)*)[ \t]*$/m,seven_day:/^Current week \(all models\): (\d{1,3})% used((?: · [^·\n]+)*)[ \t]*$/m};
+// A weekly limit for one model family, such as "Current week (Fable): 67% used · resets ...".
+const modelLines=/^Current week \((?!all models\))([A-Za-z][A-Za-z0-9 .-]{0,31})\): (\d{1,3})% used((?: · [^·\n]+)*)[ \t]*$/gm;
+export const MODEL_LIMITS_SHOWN=4;
+const resetPart=parts=>parts.split(' · ').map(part=>part.trim()).find(part=>part.startsWith('resets '))?.slice('resets '.length);
 
 function offsetMinutes(instant,timeZone) {
   const parts=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone,hourCycle:'h23',year:'numeric',month:'numeric',day:'numeric',
@@ -51,15 +57,25 @@ export function parseClaudeUsage(envelope,now=Date.now()) {
   if(!envelope || typeof envelope!=='object' || envelope.is_error!==false || envelope.num_turns!==0 || envelope.total_cost_usd!==0 ||
     envelope.local_command!=='usage' || typeof envelope.result!=='string' || envelope.result.length>20000)return null;
   const rate_limits={},notReported=[];
+  const result=envelope.result.replaceAll('\r\n','\n');
+  const reading=(used,parts)=>{
+    const resets=parseResetTime(resetPart(parts),now);
+    return used>100 || resets===null || resets<=Math.floor(now/1000)?null:{used_percentage:used,resets_at:resets};
+  };
   for(const [name,pattern] of Object.entries(lines)) {
-    const match=pattern.exec(envelope.result);
+    const match=pattern.exec(result);
     // Claude Code leaves a line out when the account has no such limit right now.
     if(!match) {notReported.push(name);continue;}
-    const used=Number(match[1]),resets=parseResetTime(match[2],now);
-    if(used>100 || resets===null || resets<=Math.floor(now/1000))continue;
-    rate_limits[name]={used_percentage:used,resets_at:resets};
+    const window=reading(Number(match[1]),match[2]);
+    if(window)rate_limits[name]=window;
   }
-  return Object.keys(rate_limits).length?{rate_limits,notReported}:null;
+  if(!Object.keys(rate_limits).length)return null;
+  const models=[];
+  for(const match of result.matchAll(modelLines)) {
+    const window=reading(Number(match[2]),match[3]),name=match[1].trim();
+    if(window && models.length<MODEL_LIMITS_SHOWN && !models.some(model=>model.name===name))models.push({name,...window});
+  }
+  return {rate_limits,notReported,models};
 }
 
 // Without a subscription sign-in, /usage prints the session cost summary instead of plan limits.

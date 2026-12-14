@@ -422,7 +422,7 @@ function iconFromLimits(combined, at = now) {
   const weekly = limitsVM(combined, at).engines.find(engine => engine.engine === 'claude')?.windows.find(window => window.windowId === 'seven_day');
   if (!weekly || weekly.state === 'off' || weekly.state === 'absent') return { state: 'off', fraction: null, text: 'Off', tip: 'Off' };
   const used = weekly.remaining === null ? null : Math.round(100 - weekly.remaining), fraction = used === null ? null : used / 100;
-  if (used === null || weekly.state === 'stale' || weekly.asOf) return { state: 'stale', fraction, text: DAY_CLOCK, tip: /^Last read /u };
+  if (used === null || weekly.state === 'stale' || weekly.asOf) return { state: 'stale', fraction, text: used === null ? DAY_CLOCK : `${used}%`, tip: /^Last read /u };
   const status = weekly.forecastStale ? null : weekly.forecast?.status ?? null;
   const [state, pace] = status === 'room' ? ['on-pace', 'on pace'] : ['runs-out', 'out'].includes(status) ? ['over-pace', 'over pace'] : ['stale', 'pace Unknown'];
   return { state, fraction, text: `${used}%`, tip: `${used}% used, ${pace}` };
@@ -454,13 +454,15 @@ test('the menu bar and tray icon shows the Limits view\'s share used and its pac
   assert.deepEqual([iconOf(fleet()).text, iconOf(fleet()).tip], ['73%', '73% used, over pace']);
   const old = iconOf(fleet({ age: 20 }));
   assert.equal(old.fraction, 0.73);
-  assert.match(old.text, /^Wed 7:20\sAM$/u);
-  assert.equal(old.tip, `Last read ${old.text}`);
-  assert.deepEqual(iconOf(fleet({ sources: { ...CODEX_OFF, claudeLimits: false } })), { state: 'off', fraction: null, text: 'Off', tip: 'Off', stale: null, accent: false });
+  // An old reading keeps its number beside the icon. Only the tip says when it was read.
+  assert.equal(old.text, '73%');
+  assert.match(old.tip, /^Last read Wed 7:20\sAM$/u);
+  assert.deepEqual(iconOf(fleet({ sources: { ...CODEX_OFF, claudeLimits: false } })), { state: 'off', fraction: null, text: 'Off', tip: 'Off', stale: null, accent: false, readout: [] });
   // What the apps switch to once glance.json itself goes old: the same ring, frozen, with when it was read.
   const live = iconOf(fleet());
   assert.equal(live.stale.fraction, live.fraction);
-  assert.match(live.stale.text, /^Wed 7:39\sAM$/u);
+  assert.equal(live.stale.text, '73%');
+  assert.match(live.stale.tip, /^Last read Wed 7:39\sAM$/u);
   // A read time ahead of the clock is no read time: it is never shown.
   const ahead = clone(fleet({ age: 20 }));
   for (const row of ahead.glance.limits) row.checkedAt = iso(now + HOUR);

@@ -233,3 +233,21 @@ test('a plan change inside one reset period replaces the reading instead of keep
   source=await read(weekOnly(9-ALLOWANCE_CHANGE_POINTS-1),now+1200000);
   assert.deepEqual(shape(source),[['seven_day',91+ALLOWANCE_CHANGE_POINTS]]);
 });
+
+test('a model line is kept beside the windows, replaced by the next read and served while its reset is ahead', async t => {
+  const runtime=await folder(t);
+  const week={five_hour:{used_percentage:10,resets_at:seconds+3600},seven_day:{used_percentage:53,resets_at:seconds+3*86400}};
+  const fable={name:'Fable',used_percentage:67,resets_at:seconds+3*86400};
+  await recordClaudeLimits(runtime,{rate_limits:week,models:[fable,{name:'bad(name)',used_percentage:1,resets_at:seconds+60},{name:'Late',used_percentage:1,resets_at:seconds-1}]},now);
+  const stored=JSON.parse(await readFile(path.join(runtime,'claude-limits','limits.json'),'utf8'));
+  assert.deepEqual(stored.models,[{name:'Fable',usedPercentage:67,resetsAt:seconds+3*86400,observedAt:seconds}]);
+  const source=claudeLimitsSource(stored,{enabled:true,now});
+  assert.deepEqual(source.models,[{name:'Fable',usedPercent:67,resetsAt:new Date((seconds+3*86400)*1000).toISOString(),checkedAt:new Date(now).toISOString()}]);
+  // A status line reading has no model list and keeps the stored one. A read with an empty list ends it.
+  await recordClaudeLimits(runtime,{rate_limits:week},now+60000);
+  assert.equal(claudeLimitsSource(JSON.parse(await readFile(path.join(runtime,'claude-limits','limits.json'),'utf8')),{enabled:true,now:now+60000}).models[0].name,'Fable');
+  await recordClaudeLimits(runtime,{rate_limits:week,models:[]},now+120000);
+  assert.equal(claudeLimitsSource(JSON.parse(await readFile(path.join(runtime,'claude-limits','limits.json'),'utf8')),{enabled:true,now:now+120000}).models,undefined);
+  // Past its reset a model line is not served.
+  assert.equal(claudeLimitsSource({...stored,windows:{seven_day:{usedPercentage:1,resetsAt:seconds+7*86400,observedAt:seconds}}},{enabled:true,now:(seconds+3*86400+1)*1000}).models,undefined);
+});
