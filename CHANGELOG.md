@@ -6,6 +6,7 @@ Observatory was rebuilt from a full desktop app into a small menu bar companion 
 
 ### Added
 
+- **The pace dial.** The Mac menu bar shows a dial and the percent of the Claude weekly limit used. A notch on the ring marks how much of the week has passed, so a fill past it is spending faster than an even pace. The panel opens on the same dial, large. An old reading keeps its percent, faint, instead of showing when it was read.
 - **The Refractor.** Observatory's mark is a telescope on its tripod, pointed at a star, on the app icons, the dashboard header and tab, and the README. The menu bar and tray icon uses the same mark as a meter: the tube fills from the eyepiece to the lens for the share of the Claude weekly limit used, and the star shows the state (a dot on pace, a bar when it runs out before the reset, a hollow dot when the last read is old, nothing when off). On a Mac the percent sits beside it, and on Windows it leads the tooltip. `"glance": { "accent": true }` draws the Mac icon in the accent color. `npm run icons` redraws the app icons.
 - **When each limit runs out.** The dashboard and the menu bar panel open on one tile per engine with the percent left and when it runs out at the current pace, or "Has room". The engine closest to running out comes first, and the menu bar shows its percent. The pace uses the last day of readings (the last two hours for a 5-hour limit) and ignores readings from before a reset. Limits, Screen time and Tokens sit under History.
 - **Sign in to Claude from the panel.** When Claude Code is signed out on this computer, the menu bar and tray panel offer **Sign in to Claude**, which runs Claude Code's own browser sign-in, shows its progress, checks that the account's limits read and reads every source again. A failure gets one line with its fix: a certificate the network adds, a sign-in that is not a Claude subscription, an account with no plan limits, Claude Code missing, or a timeout. The whole run has a time limit, and quitting the app stops a sign-in that is still waiting. `npm run doctor` checks the same on any computer, and setup runs it.
@@ -35,6 +36,7 @@ Observatory was rebuilt from a full desktop app into a small menu bar companion 
 
 ### Changed
 
+- Claude limits read again when Claude Code adds other parts to its usage line, such as "day 3 of 7" between the percent and the reset time. Before, such a line was not read, and the menu bar fell back to the time of the last reading.
 - A forecast range across two days, such as "Claude may run out Fri 11 PM to Sat 12 AM", wraps inside its Limits card on a narrow phone. Before, it ran past the card and the dashboard scrolled sideways at 320 px.
 - A time always names its day, today included: "Wed 4 PM", never "4 PM". The dashboard's read time and computer chips do too.
 - The dashboard's fonts, Geist and Geist Mono, are bundled with it. The page loads nothing from the network.

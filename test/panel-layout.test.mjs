@@ -25,7 +25,7 @@ const SCALES = [1, 1.5, 2];
 const base = {
   schema: 'observatory-glance/1', updatedAt: '2026-11-25T01:08:00Z', updated: 'Updated 8:08 PM', collecting: false, stale: false,
   bar: { percent: null, ring: null, showPercent: false, text: null },
-  icon: { state: 'stale', fraction: 0.54, text: 'Tue 9:50 AM', tip: 'Last read Tue 9:50 AM', stale: null, accent: false }, signIn: null,
+  icon: { state: 'stale', fraction: 0.54, text: 'Tue 9:50 AM', tip: 'Last read Tue 9:50 AM', stale: null, elapsed: 0.43, accent: false }, signIn: null,
   running: { title: 'Running now', count: 2, ratePerHour: null, summary: '2 sessions', sessions: [
     { title: 'Planner: weekly review', machine: 'Studio Mac', ratePerHour: null, rate: 'Unknown' },
     { title: 'Runner: job queue', machine: 'Studio Mac', ratePerHour: 0.4, rate: '0.4%/h' }] },

@@ -12,7 +12,7 @@ Try the dashboard with fictional data: [observatory.arackal.org](https://observa
 
 ## What you see
 
-The menu bar icon (a tray icon on Windows) is a telescope whose tube fills for the share of the Claude weekly limit used. The star shows the pace: a dot when the limit lasts until the reset, a bar when it runs out first, a hollow dot when the last reading is old. Its panel shows the scarcer limit, what is running now and the top flag, with **Open dashboard** and **Refresh**.
+On a Mac the menu bar shows a dial and the percent of the Claude weekly limit used. The ring fills with the share used, and a notch marks how much of the week has passed: a fill past the notch is spending faster than an even pace. An old reading keeps its percent, drawn faint. On Windows the tray icon is a telescope whose tube fills for the share used, and the star shows the pace: a dot when the limit lasts until the reset, a bar when it runs out first, a hollow dot when the last reading is old. The panel opens on the same dial, large, and shows the scarcer limit, what is running now and the top flag, with **Open dashboard** and **Refresh**.
 
 The dashboard has seven views: Overview, Sessions, Limits, Tokens, Screen time, Drift and Settings. A scope bar picks the computers and the period (day, week, month, year or all). Every headline number opens into its parts, and the address keeps the scope, so you can bookmark a view. The Ask field and pinned questions, such as "Will the week last?", rearrange the same blocks.
 

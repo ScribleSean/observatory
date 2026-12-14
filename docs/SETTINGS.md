@@ -83,4 +83,4 @@ After every run the hub checks what it read. A metric that reads Unknown or late
 - A commit counts for the session that last wrote in that repository in the 20 minutes before it, so commit counts are estimates. A commit pulled in, or made by hand in that time, can count too.
 - Token totals leave out cache reads, which are shown on their own. Tokens are saved per day, so a day stays counted after Claude Code deletes its old transcripts.
 - Limits are account-wide and are not added across computers. Token and screen time sums across computers are labeled "not deduplicated".
-- On a Mac the percent used sits beside the menu bar icon. On Windows it leads the tray tooltip. An empty tube with no star means the limit is off.
+- On a Mac the percent used sits beside the menu bar dial, and an old reading keeps its percent with when it was read in the tooltip. On Windows it leads the tray tooltip. An empty ring (Mac) or an empty tube with no star (Windows) means the limit is off.

@@ -90,6 +90,8 @@ struct PanelState: Equatable {
   var iconText = "Unknown"
   var iconTip = "Unknown"
   var iconStale: StaleIcon?
+  // Share of the Claude weekly window gone by (glance.json icon "elapsed"): the dial's pace mark.
+  var iconElapsed: Double?
   var accent = false
   var signIn: SignInRow?
   // The sign-in's own line from sign-in.json while it runs, or how a recent one failed.
@@ -187,6 +189,7 @@ struct PanelState: Equatable {
       state.iconFraction = share(icon["fraction"])
       state.iconText = icon["text"] as? String ?? "Unknown"
       state.iconTip = icon["tip"] as? String ?? state.iconText
+      state.iconElapsed = share(icon["elapsed"])
       if let stale = icon["stale"] as? [String: Any], let text = stale["text"] as? String {
         state.iconStale = StaleIcon(fraction: share(stale["fraction"]), text: text, tip: stale["tip"] as? String ?? text)
       }
@@ -335,10 +338,17 @@ struct PanelView: View {
 
   func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font { .system(size: size * textScale, weight: weight) }
 
-  // The headline bar takes the forecast's tone: out reads as an error, runs-out as a warning.
+  // The headline's tone: out reads as an error, runs-out as a warning.
   func tone(_ state: PanelState, _ palette: Palette) -> Color {
     let engine = (status: state.headTone, id: state.headEngine ?? "")
     return state.old ? palette.muted : engine.status == "out" ? palette.error : engine.status == "runs-out" ? palette.warning : palette.provider(engine.id)
+  }
+
+  // The dial shows Claude's weekly limit: in the headline's tone when the headline is about Claude, otherwise by the
+  // icon's state (over pace a warning, on pace Claude's color, anything else muted).
+  func dialTint(_ icon: Mark.State, _ state: PanelState, _ palette: Palette) -> Color {
+    if state.headEngine == "claude", icon == .onPace || icon == .overPace { return tone(state, palette) }
+    return icon == .overPace ? palette.warning : icon == .onPace ? palette.claude : palette.muted
   }
 
   func limitTone(_ row: LimitRow, _ palette: Palette) -> Color {
@@ -400,19 +410,22 @@ struct PanelView: View {
   }
 
   @ViewBuilder func content(_ state: PanelState, _ palette: Palette) -> some View {
-    VStack(alignment: .leading, spacing: 5) {
-      Text(state.headline ?? "Unknown").font(font(14.5, .semibold)).fixedSize(horizontal: false, vertical: true).measured("headline")
-      Group {
-        if let resets = state.resets {
-          pair(Text(state.used ?? "").measured("used"), Text(resets).measured("resets"))
-        } else {
+    // The header: the menu bar's dial, large, beside the forecast in words.
+    let icon = state.shownIcon
+    HStack(alignment: .center, spacing: 12) {
+      DialView(state: icon.state, fraction: icon.fraction, elapsed: state.iconElapsed, text: icon.text,
+               tint: dialTint(icon.state, state, palette), ink: palette.text, side: 56 * textScale, line: 5 * textScale)
+        .measured("dial").help(icon.tip).accessibilityLabel(icon.tip)
+      VStack(alignment: .leading, spacing: 4) {
+        Text(state.headline ?? "Unknown").font(font(14, .semibold)).fixedSize(horizontal: false, vertical: true).measured("headline")
+        Group {
           Text(state.used ?? "").fixedSize(horizontal: false, vertical: true).measured("used")
+          if let resets = state.resets { Text(resets).fixedSize(horizontal: false, vertical: true).measured("resets") }
         }
+        .font(font(12)).foregroundStyle(palette.muted)
       }
-      .font(font(12)).foregroundStyle(palette.muted)
-      bar(state.fraction, tone(state, palette), palette, height: 6).padding(.top, 3)
+      .accessibilityElement(children: .combine)
     }
-    .accessibilityElement(children: .combine)
     signInView(state, palette)
     if !state.limits.isEmpty {
       Divider()
@@ -690,35 +703,6 @@ enum Mark {
     }
   }
 
-  // The glance icon in a side by side box at the origin. `ink` is the track and the stale marks, `mark` the fill and star.
-  static func drawGlance(side: CGFloat, state: State, fraction: Double?, ink: NSColor, mark: NSColor) {
-    drawMark(m: side, height: side, state: state, fraction: fraction, ink: ink, mark: mark)
-  }
-
-  // The menu bar item: the icon at 18 and the number beside it in one style. The template variant is black with alpha
-  // only, so the system tints it for every menu bar. The accent variant picks its colors for the bar it is drawn on.
-  static func menuBar(state: State, fraction: Double?, text: String, accent: Bool) -> NSImage {
-    let side = menuBarSide
-    let font = NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .medium)
-    let label = NSAttributedString(string: text, attributes: [.font: font])
-    let width = (side + gap + label.size().width).rounded(.up)
-    let live = state == .onPace || state == .overPace
-    let image = NSImage(size: NSSize(width: width, height: side), flipped: false) { _ in
-      let dark = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-      let ink: NSColor = accent && dark ? .white : .black
-      let tone = color(dark ? accentDark : accentLight)
-      drawGlance(side: side, state: state, fraction: fraction, ink: ink, mark: accent && live ? tone : ink)
-      let number = accent && state == .overPace ? tone : ink.withAlphaComponent(live ? 1 : textDim)
-      let size = label.size()
-      NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: number])
-        .draw(at: NSPoint(x: side + gap, y: ((side - size.height) / 2).rounded()))
-      return true
-    }
-    image.isTemplate = !accent
-    image.accessibilityDescription = "Observatory"
-    return image
-  }
-
   // The app icon in a canvas of `canvas` pixels: a rounded tile `inset` in from each edge and the mark of side `base`
   // times `scale`, `offset` in from the corner, all in the accent color, appFill full, with the dot for a star.
   static func drawApp(canvas: CGFloat, inset: CGFloat, base: CGFloat, scale: CGFloat, offset: CGFloat, light: Bool) {
@@ -739,6 +723,122 @@ enum Mark {
     draw()
     NSGraphicsContext.restoreGraphicsState()
     return rep.representation(using: .png, properties: [:])
+  }
+}
+
+
+// The pace dial: the menu bar item and the panel's header. A ring fills clockwise from the top with the share of the
+// Claude weekly limit used, and a notch cut through it marks how much of the week has gone by, so a fill past the notch is
+// spending faster than an even pace. The state comes from glance.json, as with the Refractor: stale draws the fill
+// faint, off draws the empty ring, and the accent variant colors the fill.
+enum Dial {
+  static let menuSide: CGFloat = 16
+  static let menuLine: CGFloat = 2.25
+
+  // Angles in degrees, y up: the top is 90 and a share runs clockwise from it.
+  static func angle(_ share: Double) -> CGFloat { 90 - 360 * CGFloat(share) }
+
+  static func draw(in box: NSRect, line: CGFloat, state: Mark.State, fraction: Double?, elapsed: Double?, ink: NSColor, mark: NSColor) {
+    let center = NSPoint(x: box.midX, y: box.midY), radius = (min(box.width, box.height) - line) / 2
+    let track = NSBezierPath(ovalIn: NSRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius))
+    track.lineWidth = line
+    ink.withAlphaComponent(Mark.trackAlpha).setStroke()
+    track.stroke()
+    if state != .off, let fraction, fraction > 0 {
+      let fill = NSBezierPath()
+      let share = Double(Mark.fillShare(fraction))
+      if share >= 1 {
+        fill.appendOval(in: NSRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius))
+      } else {
+        fill.appendArc(withCenter: center, radius: radius, startAngle: 90, endAngle: angle(share), clockwise: true)
+      }
+      fill.lineWidth = line
+      fill.lineCapStyle = .round
+      (state == .stale ? ink.withAlphaComponent(Mark.staleAlpha) : mark).setStroke()
+      fill.stroke()
+    }
+    if state != .off, let elapsed {
+      // The notch, where an even pace would have the fill now: a gap cut through the ring, and a spoke from the ring
+      // toward the middle.
+      let theta = angle(min(1, max(0, elapsed))) * .pi / 180
+      func spoke(_ from: CGFloat, _ to: CGFloat, _ width: CGFloat) -> NSBezierPath {
+        let path = NSBezierPath()
+        path.move(to: NSPoint(x: center.x + from * cos(theta), y: center.y + from * sin(theta)))
+        path.line(to: NSPoint(x: center.x + to * cos(theta), y: center.y + to * sin(theta)))
+        path.lineWidth = width
+        return path
+      }
+      NSGraphicsContext.saveGraphicsState()
+      NSGraphicsContext.current?.compositingOperation = .clear
+      spoke(radius + line, radius - line, line * 1.1).stroke()
+      NSGraphicsContext.restoreGraphicsState()
+      let tick = spoke(radius + line / 2, radius - line * 1.9, line * 0.5)
+      tick.lineCapStyle = .round
+      ink.withAlphaComponent(state == .stale ? Mark.staleAlpha : 1).setStroke()
+      tick.stroke()
+    }
+  }
+
+  // The menu bar item: the dial and the percent beside it. The template variant is black with alpha only, so the
+  // system tints it for every menu bar; the accent variant colors the fill and, past the pace glance.json gives, the number.
+  static func menuBar(state: Mark.State, fraction: Double?, elapsed: Double?, text: String, accent: Bool) -> NSImage {
+    let height = Mark.menuBarSide, side = menuSide
+    let font = NSFont.monospacedDigitSystemFont(ofSize: Mark.fontSize, weight: .semibold)
+    let label = NSAttributedString(string: text, attributes: [.font: font, .kern: -0.2])
+    let gap = Mark.gap - 1
+    let width = (side + gap + label.size().width + 1).rounded(.up)
+    let live = state == .onPace || state == .overPace
+    let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { _ in
+      let dark = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+      let ink: NSColor = accent && dark ? .white : .black
+      let tone = Mark.color(dark ? Mark.accentDark : Mark.accentLight)
+      draw(in: NSRect(x: 0.5, y: (height - side) / 2, width: side, height: side), line: menuLine, state: state, fraction: fraction,
+           elapsed: elapsed, ink: ink, mark: accent && live ? tone : ink)
+      let number = accent && state == .overPace ? tone : ink.withAlphaComponent(live ? 1 : Mark.textDim)
+      let size = label.size()
+      NSAttributedString(string: text, attributes: [.font: font, .kern: -0.2, .foregroundColor: number])
+        .draw(at: NSPoint(x: side + gap + 0.5, y: ((height - size.height) / 2).rounded()))
+      return true
+    }
+    image.isTemplate = !accent
+    image.accessibilityDescription = "Observatory"
+    return image
+  }
+}
+
+// The same dial in SwiftUI for the panel, with the percent in the middle.
+struct DialView: View {
+  let state: Mark.State
+  let fraction: Double?
+  let elapsed: Double?
+  let text: String
+  let tint: Color
+  let ink: Color
+  var side: CGFloat = 54
+  var line: CGFloat = 5
+
+  var body: some View {
+    ZStack {
+      Circle().inset(by: line / 2).stroke(ink.opacity(Double(Mark.trackAlpha)), lineWidth: line)
+      if state != .off, let fraction, fraction > 0 {
+        Circle().inset(by: line / 2).trim(from: 0, to: Mark.fillShare(fraction))
+          .stroke(state == .stale ? ink.opacity(Double(Mark.staleAlpha)) : tint, style: StrokeStyle(lineWidth: line, lineCap: .round))
+          .rotationEffect(.degrees(-90))
+      }
+      if state != .off, let elapsed {
+        // The notch, as in the menu bar: a gap through the ring and a spoke at the share of the week gone by.
+        let turn = Angle.degrees(360 * min(1, max(0, elapsed)))
+        Rectangle().frame(width: line * 1.1, height: line * 2).offset(y: -(side / 2 - line / 2)).rotationEffect(turn)
+          .blendMode(.destinationOut)
+        Capsule().fill(ink.opacity(state == .stale ? Double(Mark.staleAlpha) : 1))
+          .frame(width: line * 0.5, height: line * 2.2).offset(y: -(side / 2 - line * 1.1)).rotationEffect(turn)
+      }
+      Text(text).font(.system(size: side * (text.count > 4 ? 0.19 : 0.27), weight: .semibold, design: .rounded)).monospacedDigit()
+        .foregroundStyle(state == .onPace || state == .overPace ? ink : ink.opacity(0.6))
+        .minimumScaleFactor(0.5).lineLimit(1).padding(.horizontal, line + 3)
+    }
+    .frame(width: side, height: side)
+    .compositingGroup()
   }
 }
 
@@ -794,7 +894,7 @@ final class Glance: NSObject, NSApplicationDelegate, NSWindowDelegate {
     stopOnTerminate()
     let file = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/glance.json")
     if let data = try? Data(contentsOf: file) { settings = try? JSONDecoder().decode(Settings.self, from: data) }
-    item.button?.image = Mark.menuBar(state: .off, fraction: nil, text: "Off", accent: false)
+    item.button?.image = Dial.menuBar(state: .off, fraction: nil, elapsed: nil, text: "Off", accent: false)
     item.button?.toolTip = "Observatory"
     menu.addItem(withTitle: "Open dashboard", action: #selector(openFromMenu), keyEquivalent: "").target = self
     menu.addItem(withTitle: "Refresh", action: #selector(runTick), keyEquivalent: "").target = self
@@ -936,7 +1036,7 @@ final class Glance: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let current = state.notice == .none && !state.old && !state.empty
     // The icon and its number, as glance.json says. The state is in the icon, so the button is never greyed out.
     let icon = state.shownIcon
-    item.button?.image = Mark.menuBar(state: icon.state, fraction: icon.fraction, text: icon.text, accent: state.accent)
+    item.button?.image = Dial.menuBar(state: icon.state, fraction: icon.fraction, elapsed: state.iconElapsed, text: icon.text, accent: state.accent)
     item.button?.title = ""
     item.button?.imagePosition = .imageOnly
     item.button?.setAccessibilityLabel("Observatory, " + icon.tip)
@@ -1089,7 +1189,7 @@ func textScale(_ all: [String]) -> CGFloat {
   let state = Glance.state(glance: json, combined: { json }, now: now) ?? PanelState(notice: .collecting)
   let icon = state.shownIcon
   let bars: [(accent: Bool, dark: Bool)] = [(false, false), (false, true), (true, false), (true, true)]
-  let images = bars.map { Mark.menuBar(state: icon.state, fraction: icon.fraction, text: icon.text, accent: $0.accent) }
+  let images = bars.map { Dial.menuBar(state: icon.state, fraction: icon.fraction, elapsed: state.iconElapsed, text: icon.text, accent: $0.accent) }
   let cell = NSSize(width: (images.map(\.size.width).max() ?? 18) + 16, height: 26)
   let scale = 2
   guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(cell.width) * scale, pixelsHigh: Int(cell.height) * 4 * scale,
