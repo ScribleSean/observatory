@@ -67,7 +67,7 @@ const GLANCES = {
       { id: 'model:fable', label: 'Fable', short: 'F', percent: 100, text: '100%', tone: 'out' },
       { id: 'session', label: '5h', short: '5h', percent: 88, text: '88%', tone: 'low' }] },
     headline: { engine: 'claude', text: 'Claude weekly has room to the reset.', tone: 'room', used: '53% of the week used', resets: 'Resets Fri 5 PM', fraction: 0.53 },
-    limits: [limit('claude', 'Claude Fable weekly', '100%', 1, 'Fri 5 PM', { tone: 'out' }), limit('claude', 'Claude 5-hour', '88%', 0.88, '4:10 PM', { tone: 'low' }),
+    limits: [limit('claude', 'Claude Fable weekly', '100%', 1, 'Fri 5 PM', { tone: 'out', readout: 'model:fable' }), limit('claude', 'Claude 5-hour', '88%', 0.88, '4:10 PM', { tone: 'low', readout: 'session' }),
       limit('codex', 'Codex 5-hour', '12%', 0.12, '3:30 PM')] },
   // A reading with no number, and a model row that keeps its place in the list because its value is an old one.
   'a number of the readout is Unknown': { ...base,
@@ -75,15 +75,12 @@ const GLANCES = {
       { id: 'week', label: 'Week', short: 'W', percent: 54, text: '54%', tone: 'muted' },
       { id: 'model:fable', label: 'Fable', short: 'F', percent: null, text: 'Unknown', tone: 'muted' }] },
     headline: { engine: null, text: 'Claude has no current reading.', tone: 'unknown', used: '54% of the week used, as of Tue 9:50 AM', resets: 'Resets Fri 5 PM', fraction: 0.54 },
-    limits: [limit('claude', 'Claude Fable weekly', '61%', 0.61, 'Fri 5 PM', { tone: 'muted', asOf: 'as of Tue 9:50 AM' })] },
+    limits: [limit('claude', 'Claude Fable weekly', '61%', 0.61, 'Fri 5 PM', { tone: 'muted', asOf: 'as of Tue 9:50 AM', readout: 'model:fable' })] },
 };
 
-// The rule of PanelState.folded in Glance.swift: a Claude row is left out of the list when a reading of the readout
-// already says all of it (its name holds the reading's label, the value is the same and it has no date of its own).
-const folded = (glance, row) => (glance.icon.readout ?? []).some(reading => {
-  const word = reading.id.startsWith('model:') ? reading.label.toLowerCase() : reading.id === 'session' ? '5-hour' : null;
-  return word && row.engine === 'claude' && !row.asOf && row.percent === reading.text && row.name.toLowerCase().split(' ').includes(word);
-});
+// The rule of PanelState.folded in Glance.swift: a row is left out of the list when it names a readout entry (its
+// "readout" id from lib/glance-view.mjs) that shows the same value, and it has no date of its own.
+const folded = (glance, row) => (glance.icon.readout ?? []).some(reading => row.readout === reading.id && !row.asOf && row.percent === reading.text);
 
 // Parts of one row: "limit.0.name" belongs to "limit.0", "footer.open" to "footer", "used" and "resets" to the head line.
 const group = name => /^(limit|session)\.\d+\./.test(name) ? name.split('.').slice(0, 2).join('.')

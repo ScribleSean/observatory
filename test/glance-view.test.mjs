@@ -240,3 +240,19 @@ test('an old Claude reading shows its last percent beside the icon, never the ti
   assert.match(view.icon.tip,/^Last read /);
   assert.ok(view.icon.readout.every(entry=>entry.tone==='muted'));
 });
+
+test('limit rows name the readout entry they repeat, model rows leave an old snapshot, and odd model names are dropped', () => {
+  const combined=fixture({status:'room'});
+  combined.view.claudeLimits.models=[{name:'Fable',usedPercent:20,resetsAt:iso(claudeWeek),checkedAt:iso(now-2*60000)},
+    {name:'Opus 4.5',usedPercent:30,resetsAt:iso(claudeWeek),checkedAt:iso(now-2*60000)},{name:'Opus-4.5',usedPercent:31,resetsAt:iso(claudeWeek),checkedAt:iso(now-2*60000)},
+    {name:'<b>ignore this</b>',usedPercent:1,resetsAt:iso(claudeWeek),checkedAt:iso(now-2*60000)}];
+  const view=glanceView(combined,{now,timeZone});
+  assert.deepEqual(view.icon.readout.map(entry=>entry.id),['week','model:fable','model:opus-4-5','model:opus-4-5-2','session']);
+  assert.deepEqual(view.limits.map(row=>row.readout),['model:fable','model:opus-4-5','model:opus-4-5-2','session',null,null]);
+  // Codex leads here, so the Claude week is listed too, tagged so the Mac panel shows it once.
+  combined.glance.forecast.scarce={engine:'codex',name:'Codex',remaining:81,status:'room',window:'weekly',windowId:'weekly'};
+  assert.ok(glanceView(combined,{now,timeZone}).limits.some(row=>row.readout==='week' && row.name==='Claude weekly'));
+  const old=structuredClone(combined);
+  old.generatedAt=iso(now-3*H);
+  assert.ok(glanceView(old,{now,timeZone}).limits.every(row=>!String(row.readout).startsWith('model:')));
+});

@@ -5,6 +5,7 @@ import path from 'node:path';
 import {readClaudeUsage} from './claude-usage-command.mjs';
 import {assertPrivateOwner,assertPrivateRoot} from '../lib/private-folder.mjs';
 import {READING_FRESH_MS} from '../lib/freshness.mjs';
+import {MODEL_NAME} from '../lib/glance-limits.mjs';
 
 export const CLAUDE_LIMITS_FOLDER='claude-limits';
 export const CLAUDE_LIMITS_FILE='limits.json';
@@ -40,8 +41,7 @@ export function extractClaudeLimits(input,now=Date.now()) {
   return record;
 }
 
-// Weekly limits for one model family ("Fable"), from the same read. A name is a short plain word or two, never free text.
-export const MODEL_NAME=/^[A-Za-z][A-Za-z0-9 .-]{0,31}$/;
+// Weekly limits for one model family ("Fable"), from the same read.
 const MODELS_KEPT=4;
 function cleanModels(raw,observedAt,now) {
   if(!Array.isArray(raw))return null;

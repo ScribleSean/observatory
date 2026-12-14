@@ -21,6 +21,8 @@ struct LimitRow: Identifiable, Equatable {
   let tone: String
   // "as of Tue 9:50 AM" when the value is an old reading. Drawn on its own line under the row.
   var asOf: String? = nil
+  // The readout entry whose number this row repeats (glance.json "readout"), so the panel lists it once.
+  var readout: String? = nil
   // The whole row in words, for VoiceOver and the tooltip, so nothing cut short is lost.
   var label: String { [name, percent == "Unknown" || percent == "Off" ? percent : "\(percent) used", resets.map { "resets \($0)" }, asOf].compactMap { $0 }.joined(separator: ", ") }
 }
@@ -148,11 +150,10 @@ struct PanelState: Equatable {
   // The limit row a reading stands for, when the reading says everything the row would: a Claude row whose name holds
   // the reading's label as a word ("Fable" in "Claude Fable weekly", or "5-hour" for the 5-hour window), with the
   // same value and no date of its own. The panel leaves that row out of its list. The week has no row to fold.
+  // The limits row that repeats a readout entry, by the id glance.json gives it. It is folded only while it shows the
+  // same number with no date, so an old reading is never hidden behind a different one.
   func folded(_ reading: Reading) -> LimitRow? {
-    let word = reading.id.hasPrefix("model:") ? reading.label.lowercased() : reading.id == "session" ? "5-hour" : ""
-    if word.isEmpty { return nil }
-    return limits.first { $0.engine == "claude" && $0.asOf == nil && $0.percent == reading.text
-      && $0.name.lowercased().split(separator: " ").contains(Substring(word)) }
+    limits.first { $0.readout == reading.id && $0.asOf == nil && $0.percent == reading.text }
   }
   var listed: [LimitRow] {
     let gone = Set(readout.compactMap { folded($0)?.id })
@@ -207,7 +208,8 @@ struct PanelState: Equatable {
     state.limits = (json["limits"] as? [[String: Any]] ?? []).enumerated().map { index, row in
       LimitRow(id: "\(index)", engine: row["engine"] as? String ?? "", name: row["name"] as? String ?? "Unknown",
                fraction: share(row["fraction"]), percent: row["percent"] as? String ?? "Unknown",
-               resets: row["resets"] as? String, tone: row["tone"] as? String ?? "muted", asOf: row["asOf"] as? String)
+               resets: row["resets"] as? String, tone: row["tone"] as? String ?? "muted", asOf: row["asOf"] as? String,
+               readout: row["readout"] as? String)
     }
     if let running = json["running"] as? [String: Any] {
       state.runningTitle = running["title"] as? String

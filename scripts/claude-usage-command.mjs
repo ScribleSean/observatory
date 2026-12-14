@@ -9,9 +9,9 @@ import {claudeEnvironment} from '../lib/claude-env.mjs';
 const months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 // Each line is "<name>: N% used", then any number of " · " parts. Claude Code adds parts over time ("day 3 of 7"), so
 // the reset is the part that starts with "resets " wherever it sits, and the other parts are ignored.
-const lines={five_hour:/^Current session: (\d{1,3})% used((?: · [^·\n]+)*)$/m,seven_day:/^Current week \(all models\): (\d{1,3})% used((?: · [^·\n]+)*)$/m};
+const lines={five_hour:/^Current session: (\d{1,3})% used((?: · [^·\n]+)*)[ \t]*$/m,seven_day:/^Current week \(all models\): (\d{1,3})% used((?: · [^·\n]+)*)[ \t]*$/m};
 // A weekly limit for one model family, such as "Current week (Fable): 67% used · resets ...".
-const modelLines=/^Current week \((?!all models\))([A-Za-z][A-Za-z0-9 .-]{0,31})\): (\d{1,3})% used((?: · [^·\n]+)*)$/gm;
+const modelLines=/^Current week \((?!all models\))([A-Za-z][A-Za-z0-9 .-]{0,31})\): (\d{1,3})% used((?: · [^·\n]+)*)[ \t]*$/gm;
 export const MODEL_LIMITS_SHOWN=4;
 const resetPart=parts=>parts.split(' · ').map(part=>part.trim()).find(part=>part.startsWith('resets '))?.slice('resets '.length);
 
