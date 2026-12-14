@@ -74,7 +74,7 @@ test('the Mac and Windows apps draw from the same numbers and formulas', () => {
   const swiftConstant = name => Number(swift.match(new RegExp(`static\\s+let\\s+${name}\\s*(?::\\s*\\w+)?\\s*=\\s*(0x[0-9a-f]+|[\\d.]+)`))?.[1]);
   for (const key of ['trackAlpha', 'staleAlpha', 'textDim', 'gap', 'fontSize', 'tileRadius']) assert.equal(swiftConstant(key), ICON[key], `Glance.swift Mark.${key}`);
   for (const key of ['accentDark', 'accentLight', 'tileDark', 'tileLight']) assert.equal(swiftConstant(key), hex(ICON[key]), `Glance.swift Mark.${key}`);
-  assert.equal(swiftConstant('menuBarSide'), 18, 'the menu bar icon is 18 points');
+  assert.equal(swiftConstant('menuBarSide'), 18, 'the menu bar item is 18 points high');
   for (const key of ['minFill', 'appFill']) assert.equal(swiftConstant(key), ICON[key], `Glance.swift Mark.${key}`);
   // The same hand-set rows, in the same field order.
   const numbers = text => text.split(',').map(value => Number(value.trim().replace(/f$/, '')));

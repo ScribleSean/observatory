@@ -208,8 +208,11 @@ test('the native panels use the dashboard limit thresholds and wording', () => {
   // The removed device table and per-limit rows stay removed.
   for (const gone of ['Resets in',strings.overview.lastSeen,strings.tokens.apiEstimate])
     for (const text of [swift,cs]) assert.ok(!text.includes(gone),`A panel still says "${gone}", which the forecast tiles replaced.`);
-  // The Refractor replaced the ring and dot everywhere (test/glance-icon.test.mjs holds its geometry).
-  for (const text of [swift,cs]) assert.ok(text.includes('The Refractor') && !/DrawArc\(arc, ring|appendArc\(withCenter/.test(text),'A glance app still draws the ring.');
+  // The Refractor replaced the old ring and dot (test/glance-icon.test.mjs holds its geometry). The Mac menu bar's pace
+  // dial is the one arc left, and it stays inside enum Dial.
+  const outsideDial=swift.slice(0,swift.indexOf('enum Dial {'))+swift.slice(swift.indexOf('struct DialView: View {'));
+  assert.ok(swift.includes('enum Dial {') && swift.includes('struct DialView: View {'),'Glance.swift has no pace dial.');
+  for (const text of [outsideDial,cs]) assert.ok(text.includes('The Refractor') && !/DrawArc\(arc, ring|appendArc\(withCenter/.test(text),'A glance app still draws the ring.');
   // JavaScript and Swift round halves up. C# Math.Round rounds halves to even unless told otherwise.
   assert.deepEqual([...cs.matchAll(/Math\.Round\(([^;]*)/g)].map(match=>match[1]).filter(call=>!call.includes('MidpointRounding.AwayFromZero')),[],
     'Glance.cs rounds with Math.Round without MidpointRounding.AwayFromZero, so 2.5 minutes would show as 2m.');

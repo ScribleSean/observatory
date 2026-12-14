@@ -126,6 +126,8 @@ struct PanelState: Equatable {
     if old, let stale = iconStale { return (.stale, stale.fraction, stale.text, stale.tip) }
     return (icon, iconFraction, iconText, iconTip)
   }
+  // The pace notch only while glance.json is current: an old file's notch would stay put while the week moves on.
+  var shownElapsed: Double? { old ? nil : iconElapsed }
   var empty: Bool { headline == nil && limits.isEmpty }
 
   static func date(_ value: Any?) -> Date? {
@@ -344,11 +346,10 @@ struct PanelView: View {
     return state.old ? palette.muted : engine.status == "out" ? palette.error : engine.status == "runs-out" ? palette.warning : palette.provider(engine.id)
   }
 
-  // The dial shows Claude's weekly limit: in the headline's tone when the headline is about Claude, otherwise by the
-  // icon's state (over pace a warning, on pace Claude's color, anything else muted).
-  func dialTint(_ icon: Mark.State, _ state: PanelState, _ palette: Palette) -> Color {
-    if state.headEngine == "claude", icon == .onPace || icon == .overPace { return tone(state, palette) }
-    return icon == .overPace ? palette.warning : icon == .onPace ? palette.claude : palette.muted
+  // The dial shows Claude's weekly limit, so it takes the icon's own state: over pace a warning, on pace Claude's color,
+  // anything else muted. The headline may be about another limit and keeps its own tone.
+  func dialTint(_ icon: Mark.State, _ palette: Palette) -> Color {
+    icon == .overPace ? palette.warning : icon == .onPace ? palette.claude : palette.muted
   }
 
   func limitTone(_ row: LimitRow, _ palette: Palette) -> Color {
@@ -413,11 +414,13 @@ struct PanelView: View {
     // The header: the menu bar's dial, large, beside the forecast in words.
     let icon = state.shownIcon
     HStack(alignment: .center, spacing: 12) {
-      DialView(state: icon.state, fraction: icon.fraction, elapsed: state.iconElapsed, text: icon.text,
-               tint: dialTint(icon.state, state, palette), ink: palette.text, side: 56 * textScale, line: 5 * textScale)
+      DialView(state: icon.state, fraction: icon.fraction, elapsed: state.shownElapsed, text: icon.text,
+               tint: dialTint(icon.state, palette), ink: palette.text, caption: "week", side: 56 * textScale, line: 5 * textScale)
         .measured("dial").help(icon.tip).accessibilityLabel(icon.tip)
       VStack(alignment: .leading, spacing: 4) {
-        Text(state.headline ?? "Unknown").font(font(14, .semibold)).fixedSize(horizontal: false, vertical: true).measured("headline")
+        Text(state.headline ?? "Unknown").font(font(14, .semibold))
+          .foregroundStyle(["out", "runs-out"].contains(state.headTone) ? tone(state, palette) : palette.text)
+          .fixedSize(horizontal: false, vertical: true).measured("headline")
         Group {
           Text(state.used ?? "").fixedSize(horizontal: false, vertical: true).measured("used")
           if let resets = state.resets { Text(resets).fixedSize(horizontal: false, vertical: true).measured("resets") }
@@ -603,7 +606,8 @@ struct Push: ButtonStyle {
   }
 }
 
-// The Refractor: the mark, the app icons and the live menu bar icon, from one geometry (lib/glance-icon.mjs).
+// The Refractor: the mark and the app icons, from one geometry (lib/glance-icon.mjs). The Windows tray draws it live;
+// the Mac menu bar draws the Dial below instead.
 // The tube is the share of the Claude weekly limit used, filling from the eyepiece to the lens. The star it points at is
 // the state, decided once by lib/glance-view.mjs: a dot on pace, a bar over pace, a hollow dot when stale, nothing when off.
 // test/glance-icon.test.mjs checks these numbers and formulas against lib/glance-icon.mjs and glance/windows/Glance.cs.
@@ -814,6 +818,8 @@ struct DialView: View {
   let text: String
   let tint: Color
   let ink: Color
+  // A word under the number, such as "week", so the dial says which limit it shows.
+  var caption: String? = nil
   var side: CGFloat = 54
   var line: CGFloat = 5
 
@@ -833,9 +839,15 @@ struct DialView: View {
         Capsule().fill(ink.opacity(state == .stale ? Double(Mark.staleAlpha) : 1))
           .frame(width: line * 0.5, height: line * 2.2).offset(y: -(side / 2 - line * 1.1)).rotationEffect(turn)
       }
-      Text(text).font(.system(size: side * (text.count > 4 ? 0.19 : 0.27), weight: .semibold, design: .rounded)).monospacedDigit()
-        .foregroundStyle(state == .onPace || state == .overPace ? ink : ink.opacity(0.6))
-        .minimumScaleFactor(0.5).lineLimit(1).padding(.horizontal, line + 3)
+      VStack(spacing: 0) {
+        Text(text).font(.system(size: side * (text.count > 4 ? 0.19 : 0.27), weight: .semibold, design: .rounded)).monospacedDigit()
+          .foregroundStyle(state == .onPace || state == .overPace ? ink : ink.opacity(0.6))
+          .minimumScaleFactor(0.5).lineLimit(1)
+        if let caption {
+          Text(caption).font(.system(size: side * 0.15, weight: .medium, design: .rounded)).foregroundStyle(ink.opacity(0.55)).lineLimit(1)
+        }
+      }
+      .padding(.horizontal, line + 3)
     }
     .frame(width: side, height: side)
     .compositingGroup()
@@ -1036,7 +1048,7 @@ final class Glance: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let current = state.notice == .none && !state.old && !state.empty
     // The icon and its number, as glance.json says. The state is in the icon, so the button is never greyed out.
     let icon = state.shownIcon
-    item.button?.image = Dial.menuBar(state: icon.state, fraction: icon.fraction, elapsed: state.iconElapsed, text: icon.text, accent: state.accent)
+    item.button?.image = Dial.menuBar(state: icon.state, fraction: icon.fraction, elapsed: state.shownElapsed, text: icon.text, accent: state.accent)
     item.button?.title = ""
     item.button?.imagePosition = .imageOnly
     item.button?.setAccessibilityLabel("Observatory, " + icon.tip)
@@ -1189,7 +1201,7 @@ func textScale(_ all: [String]) -> CGFloat {
   let state = Glance.state(glance: json, combined: { json }, now: now) ?? PanelState(notice: .collecting)
   let icon = state.shownIcon
   let bars: [(accent: Bool, dark: Bool)] = [(false, false), (false, true), (true, false), (true, true)]
-  let images = bars.map { Dial.menuBar(state: icon.state, fraction: icon.fraction, elapsed: state.iconElapsed, text: icon.text, accent: $0.accent) }
+  let images = bars.map { Dial.menuBar(state: icon.state, fraction: icon.fraction, elapsed: state.shownElapsed, text: icon.text, accent: $0.accent) }
   let cell = NSSize(width: (images.map(\.size.width).max() ?? 18) + 16, height: 26)
   let scale = 2
   guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(cell.width) * scale, pixelsHigh: Int(cell.height) * 4 * scale,

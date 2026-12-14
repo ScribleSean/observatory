@@ -458,7 +458,7 @@ test('the menu bar and tray icon shows the Limits view\'s share used and its pac
   assert.equal(old.text, '73%');
   assert.match(old.tip, /^Last read Wed 7:20\sAM$/u);
   assert.deepEqual(iconOf(fleet({ sources: { ...CODEX_OFF, claudeLimits: false } })), { state: 'off', fraction: null, text: 'Off', tip: 'Off', stale: null, accent: false });
-  // What the apps switch to once glance.json itself goes old: the same ring, frozen, with when it was read.
+  // What the apps switch to once glance.json itself goes old: the same value, frozen, and when it was read in the tip.
   const live = iconOf(fleet());
   assert.equal(live.stale.fraction, live.fraction);
   assert.equal(live.stale.text, live.text);
