@@ -338,15 +338,15 @@ footer a{text-decoration:none}
           <li><svg aria-hidden="true"><use href="#off"/></svg><span>No star: off</span><span></span></li>
         </ul>
       </div>
-      <div class="exhibit" role="img" aria-label="A recreation of the menu bar and the Observatory panel at Thu 11:36 AM: week 78 percent used, Fable 88 percent, {{PANEL_TEXT}}">
+      <div class="exhibit" role="img" aria-label="A recreation of the menu bar and the Observatory panel at Thu 11:36 AM: week {{WEEK_PCT}} percent used, Fable {{FABLE_PCT}} percent, {{PANEL_TEXT}}">
         <div class="exh">Menu bar and panel, Thu 11:36 AM</div>
-        <div class="menubar"><span class="obs"><svg><use href="#over"/></svg><b>78%</b><span class="stack"><i>Fable</i><i>88%</i></span></span><span>Thu 11:36 AM</span></div>
+        <div class="menubar"><span class="obs"><svg><use href="#over"/></svg><b>{{WEEK_PCT}}%</b><span class="stack"><i>Fable</i><i>{{FABLE_PCT}}%</i></span></span><span>Thu 11:36 AM</span></div>
         <div class="panel">
           <div class="pn-cols">
-            <div><div class="pn-l">WEEK</div><div class="pn-big">78<small>%</small></div><div class="meter"><i style="width:78%"></i></div></div>
-            <div><div class="pn-l">FABLE</div><div class="pn-big">88<small>%</small></div><div class="meter"><i style="width:88%"></i></div></div>
+            <div><div class="pn-l">WEEK</div><div class="pn-big">{{WEEK_PCT}}<small>%</small></div><div class="meter"><i style="width:{{WEEK_PCT}}%"></i></div></div>
+            <div><div class="pn-l">FABLE</div><div class="pn-big">{{FABLE_PCT}}<small>%</small></div><div class="meter"><i style="width:{{FABLE_PCT}}%"></i></div></div>
           </div>
-          <div class="pn-sub"><span>78% of the week used</span><span>Resets Fri 5 PM</span></div>
+          <div class="pn-sub"><span>{{WEEK_PCT}}% of the week used</span><span>Resets Fri 5 PM</span></div>
           <div class="pn-say">{{PANEL_SAY}}</div>
           <div class="pn-hr"></div>
           <div class="pn-eng"><span><span class="dotc"></span>Codex weekly</span><div class="meter codex"><i style="width:41%"></i></div><span class="mono r">41%</span></div>

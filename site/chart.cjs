@@ -63,7 +63,7 @@ let ObsChart = (function () {
       if (left < fs * 5) { left = rx + fs * 0.9; right = left + w; }
       o.push('<path class="leader" d="M' + rx + ' ' + ry + 'L' + (left > rx ? left : right).toFixed(1) + ' ' + (by + fs * 0.4).toFixed(1) + '"/>');
       o.push('<rect class="call" x="' + left.toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + w.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="' + (fs * 0.45).toFixed(1) + '"/>');
-      o.push('<text class="callt" x="' + (left + fs * 0.6).toFixed(1) + '" y="' + (by + fs * 1.25).toFixed(1) + '">' + s.at + '</text>');
+      o.push('<text class="callt" x="' + (left + fs * 0.6).toFixed(1) + '" y="' + (by + fs * 1.25).toFixed(1) + '">' + (/from$/.test(s.lead) ? 'From ' : '') + s.at + '</text>');
       o.push('<text class="calls" x="' + (left + fs * 0.6).toFixed(1) + '" y="' + (by + fs * 2.35).toFixed(1) + '">' + (f.x || 'forecast range') + '</text>');
     } else if (f.s === 'room' && f.k !== null) {
       let end = 100 - f.k;
