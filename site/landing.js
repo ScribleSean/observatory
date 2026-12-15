@@ -13,13 +13,13 @@
   /* ---------- The sky: each plan limit is an orbit, today's sessions move along them ---------- */
   const sky = $('sky'), hero = $('hero'), card = $('card');
   const ctx = sky.getContext('2d');
-  const INK = '216,224,235', SOLID = `rgb(${INK})`, ACC = '#7fe6c6', BG = '#0a0f1c';
+  const INK = '17,17,19', SOLID = '#111113', ACC = '#1f3dff', PAPER = '#f5f4f0';
   const MONO = 'GM, ui-monospace, Menlo, monospace';
   const K = 0.42, PSI = -0.12, COS = Math.cos(PSI), SIN = Math.sin(PSI);
   // How much faster a body moves on the near side of its orbit, and how far ahead the trail reaches.
-  const SWING = 0.2, TRAIL = 9;
+  const SWING = 0.2, TRAIL = 8;
   const rings = data.rings;
-  // Only a ring with a reading is labeled and answers the pointer. One with no reading is drawn faint and dashed.
+  // Only a ring with a reading is labeled and answers the pointer. One with no reading is drawn dashed.
   const outer = rings.reduce((last, ring, index) => ring.used === null ? last : index, -1);
   const share = rings.map((_, index) => rings.length < 2 ? 0.6 : 0.34 + index * (0.97 - 0.34) / (rings.length - 1));
   // A small seeded generator, so the sky is the same on every visit.
@@ -32,7 +32,7 @@
     const next = seeded(body.seed), f = share[body.ring], mega = body.tokens / 1e6;
     const label = named.indexOf(body);
     return { ring: body.ring, name: body.name ?? null, detail: body.detail ?? null, mega,
-      size: 1.3 + Math.sqrt(mega) * 1.2, glow: mega > 4,
+      size: 2 + Math.sqrt(mega) * 1.25,
       // Bodies named on one ring keep one speed, so they never close in on each other.
       omega: 0.075 / f ** 1.5 * (label >= 0 ? 1 : 0.8 + next() * 0.45),
       start: label >= 0 ? STILL_ANGLES[label % STILL_ANGLES.length] : next() * TAU };
@@ -40,10 +40,9 @@
   const count = bodies.length;
   const labelWidth = new Float64Array(count), spot = new Int8Array(count), placed = new Float64Array(count * 4), plates = new Float64Array(16 * 4), bx = new Float64Array(count), by = new Float64Array(count), bd = new Float64Array(count), bt = new Float64Array(count);
   const glows = new Float64Array(rings.length), targets = new Float64Array(rings.length);
-  const sparkle = (() => { const next = seeded('stars'); return Array.from({ length: 70 }, () => ({ x: next(), y: next(), size: 0.6 + next() * 1.1, alpha: 0.25 + next() * 0.45, speed: 0.4 + next() * 1.2, phase: next() * TAU })); })();
 
   let W = 0, H = 0, dpr = 1, CX = 0, CY = 0, R = 0, phone = false;
-  let starLayer = null, ringLayer = null, glowSprite = null, ringPaths = [], labelFont = '', labelSize = 11;
+  let gridLayer = null, ringLayer = null, ringPaths = [], labelFont = '', detailFont = '', labelSize = 12;
   const layer = () => { const canvas = document.createElement('canvas'); canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); return canvas; };
   let PX = 0, PY = 0;
   const point = (radius, angle) => {
@@ -56,72 +55,69 @@
     return path;
   };
 
-  // Everything that does not move is drawn once per size: the far stars, the rings, their arcs and their labels.
+  // Everything that does not move is drawn once per size: the dot grid, the axes, the rings, their arcs and labels.
   function layout() {
     const box = sky.getBoundingClientRect();
     W = Math.max(1, Math.round(box.width)); H = Math.max(1, Math.round(box.height));
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     sky.width = Math.round(W * dpr); sky.height = Math.round(H * dpr);
     phone = W < 700;
-    if (phone) { CX = W * 0.5; CY = H * 0.34; R = W * 0.72; }
-    else { CX = W * 0.5; CY = H * 0.4; R = Math.min(W * 0.44, H * 0.5 / K * 0.92); }
-    labelSize = phone ? 9.5 : 11;
-    // The highest ring label stays clear of the nav: the star moves down if it would not.
-    if (outer >= 0) CY = Math.max(CY, 96 + labelSize + K * R * share[outer] * COS);
-    labelFont = `400 ${labelSize}px ${MONO}`;
+    CX = W * 0.5; CY = H * 0.52;
+    R = phone ? W * 0.56 : Math.min(W * 0.42, H * 0.44 / K);
+    labelSize = phone ? 10 : 13;
+    // The highest ring label stays below the frame's caption: the star moves down if it would not.
+    if (outer >= 0) CY = Math.max(CY, (phone ? 56 : 44) + labelSize + K * R * share[outer] * COS);
+    labelFont = `500 ${phone ? 10 : 12}px ${MONO}`; detailFont = `400 ${phone ? 10 : 12}px ${MONO}`;
     ctx.font = labelFont;
     for (let index = 0; index < count; index++) if (bodies[index].name)
       labelWidth[index] = Math.max(ctx.measureText(bodies[index].name).width, ctx.measureText(bodies[index].detail).width);
 
-    starLayer = layer();
-    const s = starLayer.getContext('2d');
-    s.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const next = seeded('field');
-    for (let index = 0; index < 320; index++) {
-      const x = next() * W, y = next() * H, size = next() ** 3 * 1.2 + 0.35;
-      s.fillStyle = `rgba(${INK},${(0.08 + next() * 0.4).toFixed(3)})`; s.beginPath(); s.arc(x, y, size, 0, TAU); s.fill();
-    }
-    s.strokeStyle = `rgba(${INK},.045)`; s.lineWidth = 1; s.setLineDash([2, 6]);
-    s.beginPath(); s.moveTo(0, CY); s.lineTo(W, CY); s.moveTo(CX, 0); s.lineTo(CX, H); s.stroke();
+    gridLayer = layer();
+    const g = gridLayer.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = `rgba(${INK},.16)`;
+    const step = phone ? 20 : 24;
+    for (let x = (CX % step); x < W; x += step) for (let y = (CY % step); y < H; y += step) g.fillRect(Math.round(x), Math.round(y), 1, 1);
+    g.strokeStyle = `rgba(${INK},.18)`; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(0, Math.round(CY) + 0.5); g.lineTo(W, Math.round(CY) + 0.5); g.moveTo(Math.round(CX) + 0.5, 0); g.lineTo(Math.round(CX) + 0.5, H); g.stroke();
 
     ringPaths = rings.map((_, index) => ellipse(R * share[index], 0, TAU));
     ringLayer = layer();
     const r = ringLayer.getContext('2d');
     r.setTransform(dpr, 0, 0, dpr, 0, 0);
-    r.lineCap = 'round';
     rings.forEach((ring, index) => {
       const radius = R * share[index];
-      r.lineWidth = 1; r.strokeStyle = `rgba(${INK},${ring.used === null ? 0.1 : 0.12})`;
-      r.setLineDash(ring.used === null ? [2, 6] : []); r.stroke(ringPaths[index]); r.setLineDash([]);
+      r.lineWidth = 1; r.strokeStyle = `rgba(${INK},${ring.used === null ? 0.3 : 0.35})`;
+      r.setLineDash(ring.used === null ? [3, 5] : []); r.stroke(ringPaths[index]); r.setLineDash([]);
       if (ring.used === null) return;
       const from = Math.PI / 2, to = from - ring.used / 100 * TAU;
-      r.lineWidth = ring.hot ? 1.8 : 1.4; r.strokeStyle = ring.hot ? ACC : `rgba(${INK},.38)`;
+      r.lineCap = 'butt'; r.lineWidth = ring.hot ? 4 : 3; r.strokeStyle = ring.hot ? ACC : SOLID;
       r.stroke(ellipse(radius, from, to));
-      point(radius, to); r.fillStyle = ring.hot ? ACC : `rgba(${INK},.75)`; r.beginPath(); r.arc(PX, PY, 2.4, 0, TAU); r.fill();
-      point(radius, from); r.fillStyle = `rgba(${INK},.3)`; r.fillRect(PX - 0.5, PY - 5, 1, 10);
+      point(radius, to); r.fillStyle = ring.hot ? ACC : SOLID; r.fillRect(PX - 4.5, PY - 4.5, 9, 9);
+      point(radius, from); r.fillStyle = SOLID; r.fillRect(PX - 0.75, PY - 8, 1.5, 16);
     });
-    // Each ring's label sits on its far side, on a plate of the sky's color so a body passing behind stays behind.
+    // Each ring's label sits on its far side, on a plate of paper so a body passing behind stays behind. The forecast
+    // of the limit that may run out is set in white on the accent.
     r.font = `500 ${labelSize}px ${MONO}`; r.textBaseline = 'middle';
-    const spacing = phone ? 1.2 : 1.6;
+    const spacing = phone ? 0.6 : 1;
+    r.letterSpacing = `${spacing}px`;
     rings.forEach((ring, index) => {
       if (ring.used === null) return;
       point(R * share[index], -Math.PI / 2);
-      const parts = [[ring.name.toUpperCase(), `rgba(${INK},.86)`], [ring.figure.toUpperCase(), `rgba(${INK},.5)`]];
-      if (ring.phrase) parts.push([ring.phrase.toUpperCase(), ring.hot ? ACC : `rgba(${INK},.5)`]);
-      const gap = labelSize * 1.6;
-      const widths = parts.map(([text]) => r.measureText(text).width + text.length * spacing * 0.5);
-      const total = widths.reduce((sum, width) => sum + width, 0) + gap * (parts.length - 1);
+      const parts = [[ring.name.toUpperCase(), SOLID, null], [ring.figure.toUpperCase(), `rgba(${INK},.55)`, null]];
+      if (ring.phrase) parts.push([ring.phrase.toUpperCase(), ring.hot ? PAPER : `rgba(${INK},.55)`, ring.hot ? ACC : null]);
+      const gap = labelSize * 1.2, inset = labelSize * 0.5;
+      const widths = parts.map(([text]) => r.measureText(text).width);
+      const total = widths.reduce((sum, width) => sum + width, 0) + gap * (parts.length - 1) + inset;
       let x = PX - total / 2;
-      r.fillStyle = BG; r.globalAlpha = 0.92; r.fillRect(x - 10, PY - labelSize, total + 20, labelSize * 2); r.globalAlpha = 1;
-      if (index < 16) { plates[index * 4] = x - 10; plates[index * 4 + 1] = PY - labelSize; plates[index * 4 + 2] = x + total + 10; plates[index * 4 + 3] = PY + labelSize; }
-      parts.forEach(([text, color], at) => { r.fillStyle = color; r.letterSpacing = `${spacing * 0.5}px`; r.fillText(text, x, PY); x += widths[at] + gap; });
+      const half = labelSize * 0.95;
+      r.fillStyle = PAPER; r.fillRect(x - 10, PY - half, total + 20, half * 2);
+      if (index < 16) { plates[index * 4] = x - 10; plates[index * 4 + 1] = PY - half; plates[index * 4 + 2] = x + total + 10; plates[index * 4 + 3] = PY + half; }
+      parts.forEach(([text, color, block], at) => {
+        if (block) { r.fillStyle = block; r.fillRect(x - inset / 2, PY - half, widths[at] + inset, half * 2); x += inset / 2; }
+        r.fillStyle = color; r.fillText(text, x, PY + 0.5); x += widths[at] + gap;
+      });
     });
-
-    glowSprite = document.createElement('canvas');
-    glowSprite.width = glowSprite.height = 128;
-    const g = glowSprite.getContext('2d'), gradient = g.createRadialGradient(64, 64, 0, 64, 64, 64);
-    gradient.addColorStop(0, `rgba(${INK},1)`); gradient.addColorStop(0.35, `rgba(${INK},.35)`); gradient.addColorStop(1, `rgba(${INK},0)`);
-    g.fillStyle = gradient; g.fillRect(0, 0, 128, 128);
   }
 
   // The angle a body has at time t: a steady mean angle, pushed ahead on the near side so it speeds up there.
@@ -129,18 +125,17 @@
 
   function drawBody(index) {
     const body = bodies[index], depth = (bd[index] + 1) / 2, lit = glows[body.ring];
-    const alpha = Math.min(1, (0.42 + 0.58 * depth) * (1 + 0.45 * lit));
-    const size = body.size * (0.72 + 0.28 * depth) * (phone ? 0.85 : 1);
+    const alpha = Math.min(1, (0.5 + 0.5 * depth) * (1 + 0.4 * lit));
+    const size = body.size * (0.75 + 0.25 * depth) * (phone ? 0.8 : 1);
     const radius = R * share[body.ring];
     const step = 0.012 + 0.004 * Math.sqrt(body.mega);
     ctx.strokeStyle = SOLID;
     for (let at = 0; at < TRAIL; at++) {
       point(radius, bt[index] + at * step); const x0 = PX, y0 = PY;
       point(radius, bt[index] + (at + 1) * step);
-      ctx.globalAlpha = alpha * 0.32 * (1 - at / TRAIL); ctx.lineWidth = size * 1.15 * (1 - at / (TRAIL + 3));
+      ctx.globalAlpha = alpha * 0.4 * (1 - at / TRAIL); ctx.lineWidth = Math.max(1, size * 0.9 * (1 - at / (TRAIL + 2)));
       ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(PX, PY); ctx.stroke();
     }
-    if (body.glow) { const reach = size * 4.5; ctx.globalAlpha = 0.14 * alpha; ctx.drawImage(glowSprite, bx[index] - reach, by[index] - reach, reach * 2, reach * 2); }
     ctx.globalAlpha = alpha; ctx.fillStyle = SOLID;
     ctx.beginPath(); ctx.arc(bx[index], by[index], size, 0, TAU); ctx.fill();
     ctx.globalAlpha = 1;
@@ -149,13 +144,9 @@
   function drawSky(t) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, sky.width, sky.height);
-    ctx.drawImage(starLayer, 0, 0);
+    ctx.drawImage(gridLayer, 0, 0);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.lineCap = 'round';
-    // A few stars twinkle.
-    ctx.fillStyle = SOLID;
-    for (const star of sparkle) { ctx.globalAlpha = star.alpha * (0.55 + 0.45 * Math.sin(t * star.speed + star.phase)); ctx.fillRect(star.x * W, star.y * H, star.size, star.size); }
-    ctx.globalAlpha = 1;
+    ctx.lineCap = 'butt';
     for (let index = 0; index < count; index++) {
       const body = bodies[index], angle = angleAt(body, t);
       point(R * share[body.ring], angle);
@@ -165,31 +156,34 @@
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(ringLayer, 0, 0);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    // The ring under the pointer brightens, eased in and out.
+    // The ring under the pointer thickens, eased in and out.
     for (let index = 0; index < rings.length; index++) {
       if (glows[index] < 0.01) continue;
-      ctx.globalAlpha = glows[index] * 0.7; ctx.lineWidth = 1.6; ctx.strokeStyle = rings[index].hot ? ACC : SOLID;
+      ctx.globalAlpha = glows[index]; ctx.lineWidth = 2; ctx.strokeStyle = rings[index].hot ? ACC : SOLID;
       ctx.stroke(ringPaths[index]);
     }
-    // The star breathes slowly.
-    const breath = 1 + 0.07 * Math.sin(t * 0.55), reach = 64 * breath;
-    ctx.globalAlpha = 0.26 + 0.04 * Math.sin(t * 0.55);
-    ctx.drawImage(glowSprite, CX - reach, CY - reach, reach * 2, reach * 2);
-    ctx.globalAlpha = 1; ctx.fillStyle = '#f4f7fb'; ctx.beginPath(); ctx.arc(CX, CY, 3.1, 0, TAU); ctx.fill();
+    ctx.globalAlpha = 1;
+    // The star: a solid disc that sends out a ring every three seconds, the way the app reads every few minutes.
+    ctx.strokeStyle = SOLID; ctx.lineWidth = 1;
+    for (let wave = 0; wave < 2; wave++) {
+      const k = ((t / 3) + wave / 2) % 1;
+      ctx.globalAlpha = 0.5 * (1 - k); ctx.beginPath(); ctx.arc(CX, CY, 9 + k * (phone ? 26 : 40), 0, TAU); ctx.stroke();
+    }
+    ctx.globalAlpha = 1; ctx.fillStyle = SOLID; ctx.beginPath(); ctx.arc(CX, CY, phone ? 5 : 6, 0, TAU); ctx.fill();
     for (let index = 0; index < count; index++) if (bd[index] >= 0) drawBody(index);
-    // A running session is named only on the near half of its orbit, fading in from the side. Its label takes the
-    // first of four spots around the body (keeping last frame's spot while it still fits) that stays on screen and
-    // clear of the ring labels and of the other session labels.
-    ctx.font = labelFont; ctx.textBaseline = 'alphabetic';
+    // A running session is named only on the near half of its orbit, fading in from the side, and not on a phone. Its
+    // label takes the first of four spots around the body (keeping last frame's spot while it still fits) that stays in
+    // the frame and clear of the ring labels and of the other session labels.
+    ctx.textBaseline = 'alphabetic';
     let shown = 0;
     for (let index = 0; index < count; index++) {
       const body = bodies[index];
       if (phone || !body.name || bd[index] <= 0) continue;
-      const width = labelWidth[index], height = labelSize * 2 + 4;
+      const width = labelWidth[index], height = labelSize * 2 + 6;
       let chosen = -1;
       for (let attempt = 0; attempt < 4 && chosen < 0; attempt++) {
         const which = (spot[index] + attempt) % 4, right = which % 2 === 0, above = which < 2;
-        const x0 = right ? bx[index] + 14 : bx[index] - 14 - width, y0 = above ? by[index] - 18 - labelSize : by[index] + 14;
+        const x0 = right ? bx[index] + 16 : bx[index] - 16 - width, y0 = above ? by[index] - 20 - labelSize : by[index] + 16;
         if (x0 < 8 || x0 + width > W - 8 || y0 < 8 || y0 + height > H - 8) continue;
         let clear = true;
         for (let at = 0; at < rings.length && at < 16 && clear; at++)
@@ -203,10 +197,11 @@
       const fade = Math.min(1, bd[index] / 0.35), eased = fade * fade * (3 - 2 * fade);
       const side = chosen % 2 === 0 ? 1 : -1, above = chosen < 2;
       const x = placed[(shown - 1) * 4], top = placed[(shown - 1) * 4 + 1], y = top + labelSize;
-      ctx.globalAlpha = eased * 0.5; ctx.strokeStyle = SOLID; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(bx[index] + 5 * side, by[index] + (above ? -5 : 5)); ctx.lineTo(bx[index] + 12 * side, above ? y + 4 : top + 2); ctx.stroke();
-      ctx.globalAlpha = eased * 0.9; ctx.fillStyle = SOLID; ctx.fillText(body.name, x, y);
-      ctx.globalAlpha = eased * 0.55; ctx.fillText(body.detail, x, y + labelSize + 4);
+      ctx.globalAlpha = eased; ctx.strokeStyle = SOLID; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(bx[index] + 6 * side, by[index] + (above ? -6 : 6)); ctx.lineTo(bx[index] + 14 * side, above ? y + 4 : top + 2); ctx.stroke();
+      ctx.globalAlpha = eased * 0.9; ctx.fillStyle = PAPER; ctx.fillRect(x - 4, top - 3, labelWidth[index] + 8, labelSize * 2 + 10);
+      ctx.globalAlpha = eased; ctx.font = labelFont; ctx.fillStyle = SOLID; ctx.fillText(body.name, x, y);
+      ctx.globalAlpha = eased * 0.6; ctx.font = detailFont; ctx.fillText(body.detail, x, y + labelSize + 5);
     }
     ctx.globalAlpha = 1;
   }
@@ -259,7 +254,7 @@
       if (frozen()) drawSky(0);
     }
     if (index >= 0) {
-      const left = Math.min(Math.max(8, x + 18), W - 270), top = Math.min(Math.max(8, y + 18), H - 130);
+      const left = Math.min(Math.max(8, x + 18), W - 280), top = Math.min(Math.max(8, y + 18), H - 140);
       card.style.transform = `translate3d(${left}px,${top}px,0)`;
     }
   }

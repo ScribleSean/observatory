@@ -203,7 +203,7 @@ test('the landing page reads as the product, in plain public prose',()=>{
 test('the landing page hands an agent one line to set it up, with the commands by hand beside it',()=>{
   const html=renderLanding();
   assert.equal(SETUP_PROMPT,'Set up Observatory on this computer from https://github.com/ScribleSean/observatory');
-  assert.equal((html.match(new RegExp(`<p id="prompt2?">${SETUP_PROMPT.replace(/[.*+?^${}()|[\]\\/]/g,'\\$&')}</p><button type="button" class="copy" data-copy="prompt2?">Copy</button>`,'g'))??[]).length,2);
+  assert.equal((html.match(new RegExp(`<code id="prompt2?">${SETUP_PROMPT.replace(/[.*+?^${}()|[\]\\/]/g,'\\$&')}</code><button type="button" class="copy" data-copy="prompt2?">Copy</button>`,'g'))??[]).length,2);
   assert.match(html,/git clone https:\/\/github\.com\/ScribleSean\/observatory\n<span class="p">\$ <\/span>cd observatory &amp;&amp; npm run setup/);
   const readme=readFileSync(new URL('../README.md',import.meta.url),'utf8');
   assert.match(readme,/npm run setup/,'the README the agent reads has the same command');

@@ -19,8 +19,8 @@ const SITE=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..','site'
 const DAY=86400000;
 // Copied from the font packages the dashboard already ships, so the page loads no font from the network.
 export const LANDING_FONTS=[
-  ['geist-sans','geist-sans-latin-200-normal.woff2'],['geist-sans','geist-sans-latin-300-normal.woff2'],
-  ['geist-sans','geist-sans-latin-400-normal.woff2'],['geist-sans','geist-sans-latin-500-normal.woff2'],
+  ['geist-sans','geist-sans-latin-200-normal.woff2'],['geist-sans','geist-sans-latin-400-normal.woff2'],
+  ['geist-sans','geist-sans-latin-500-normal.woff2'],['geist-sans','geist-sans-latin-600-normal.woff2'],
   ['geist-mono','geist-mono-latin-400-normal.woff2'],['geist-mono','geist-mono-latin-500-normal.woff2'],
 ];
 const SYSTEM={Mac:'Mac',Windows:'Windows',Linux:'Linux'};
@@ -176,6 +176,7 @@ export function renderLanding(combined=demoSnapshot()) {
   const fill={
     SKY_LABEL:escape(`Each plan limit is an orbit around the star: ${data.rings.filter(ring=>ring.used!==null).map(ring=>[ring.name,ring.figure.toLowerCase(),ring.phrase].filter(Boolean).join(', ')).join('. ')}. Today's ${data.sessionsToday} sessions move along them, sized by tokens.`),
     PROMPT:escape(SETUP_PROMPT),
+    SESSIONS_TODAY:String(data.sessionsToday),
     LEAD_TITLE:escape(lead.title),NOW:keep(data.nowLabel),LEAD_LEFT:String(lead.left),
     DIGITS:Array.from({length:digits},(_,index)=>`<span class="digit">${String(lead.left).padStart(digits,' ')[index].trim()}</span>`).join(''),
     LEAD_CLAIM:keep(lead.claim),LEAD_RESETS:keep(lead.resets ?? ''),LEAD_HOT:lead.hot?' hot':'',
