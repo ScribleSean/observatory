@@ -141,7 +141,7 @@ export function landingData(combined=demoSnapshot(),now=snapshotNow(combined)) {
 const escape=text=>String(text).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 // A time keeps its number and its AM or PM on one line.
 const keep=text=>escape(text).replace(/(\d) (AM|PM)/g,'$1&nbsp;$2');
-const quoted=text=>escape(JSON.stringify(text));
+const quoted=text=>escape(JSON.stringify(text)).replace(/(\d) (AM|PM)/g,'$1&nbsp;$2');
 
 /** The finished landing page, from the demo's snapshot unless another is given. */
 export function renderLanding(combined=demoSnapshot()) {
@@ -174,7 +174,7 @@ export function renderLanding(combined=demoSnapshot()) {
     ['mcp','<span class="k">saved. A view holds queries, not numbers. <span class="caret"></span></span>'],
   ].map(line=>line?`<div class="row"><span class="who">${line[0]}</span>${line[1]}</div>`:'<div class="gap"></div>').join('\n        ');
   const fill={
-    SKY_LABEL:escape(`Each plan limit is an orbit around the star: ${data.rings.map(ring=>[ring.name,ring.figure.toLowerCase(),ring.phrase].filter(Boolean).join(', ')).join('. ')}. Today's ${data.sessionsToday} sessions move along them, sized by tokens.`),
+    SKY_LABEL:escape(`Each plan limit is an orbit around the star: ${data.rings.filter(ring=>ring.used!==null).map(ring=>[ring.name,ring.figure.toLowerCase(),ring.phrase].filter(Boolean).join(', ')).join('. ')}. Today's ${data.sessionsToday} sessions move along them, sized by tokens.`),
     PROMPT:escape(SETUP_PROMPT),
     LEAD_TITLE:escape(lead.title),NOW:keep(data.nowLabel),LEAD_LEFT:String(lead.left),
     DIGITS:Array.from({length:digits},(_,index)=>`<span class="digit">${String(lead.left).padStart(digits,' ')[index].trim()}</span>`).join(''),

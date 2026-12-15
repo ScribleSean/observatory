@@ -19,6 +19,8 @@
   // How much faster a body moves on the near side of its orbit, and how far ahead the trail reaches.
   const SWING = 0.2, TRAIL = 9;
   const rings = data.rings;
+  // Only a ring with a reading is labeled and answers the pointer. One with no reading is drawn faint and dashed.
+  const outer = rings.reduce((last, ring, index) => ring.used === null ? last : index, -1);
   const share = rings.map((_, index) => rings.length < 2 ? 0.6 : 0.34 + index * (0.97 - 0.34) / (rings.length - 1));
   // A small seeded generator, so the sky is the same on every visit.
   const seeded = text => { let state = 2166136261; for (let at = 0; at < text.length; at++) state = Math.imul(state ^ text.charCodeAt(at), 16777619); state >>>= 0;
@@ -64,6 +66,8 @@
     if (phone) { CX = W * 0.5; CY = H * 0.34; R = W * 0.72; }
     else { CX = W * 0.5; CY = H * 0.4; R = Math.min(W * 0.44, H * 0.5 / K * 0.92); }
     labelSize = phone ? 9.5 : 11;
+    // The highest ring label stays clear of the nav: the star moves down if it would not.
+    if (outer >= 0) CY = Math.max(CY, 96 + labelSize + K * R * share[outer] * COS);
     labelFont = `400 ${labelSize}px ${MONO}`;
     ctx.font = labelFont;
     for (let index = 0; index < count; index++) if (bodies[index].name)
@@ -100,6 +104,7 @@
     r.font = `500 ${labelSize}px ${MONO}`; r.textBaseline = 'middle';
     const spacing = phone ? 1.2 : 1.6;
     rings.forEach((ring, index) => {
+      if (ring.used === null) return;
       point(R * share[index], -Math.PI / 2);
       const parts = [[ring.name.toUpperCase(), `rgba(${INK},.86)`], [ring.figure.toUpperCase(), `rgba(${INK},.5)`]];
       if (ring.phrase) parts.push([ring.phrase.toUpperCase(), ring.hot ? ACC : `rgba(${INK},.5)`]);
@@ -179,7 +184,7 @@
     let shown = 0;
     for (let index = 0; index < count; index++) {
       const body = bodies[index];
-      if (!body.name || bd[index] <= 0) continue;
+      if (phone || !body.name || bd[index] <= 0) continue;
       const width = labelWidth[index], height = labelSize * 2 + 4;
       let chosen = -1;
       for (let attempt = 0; attempt < 4 && chosen < 0; attempt++) {
@@ -231,6 +236,7 @@
     const rho = Math.hypot(ex, ey), phi = Math.atan2(ey, ex), scale = Math.hypot(Math.cos(phi), K * Math.sin(phi));
     let best = -1, nearest = 18;
     for (let index = 0; index < rings.length; index++) {
+      if (rings[index].used === null) continue;
       const away = Math.abs(rho - R * share[index]) * scale;
       if (away < nearest) { nearest = away; best = index; }
     }

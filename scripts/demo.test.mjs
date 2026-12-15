@@ -138,6 +138,9 @@ test('the landing page is complete without JavaScript and links to the demo besi
   assert.match(html,/href="\.\/demo\/"/);
   assert.match(html,/<h1>Know what your agents have left\.<\/h1>/,'the headline is written into the page');
   assert.match(html,/<canvas id="sky" role="img" aria-label="Each plan limit is an orbit[^"]+"/,'the sky says in words what it draws');
+  const sky=html.match(/<canvas id="sky" role="img" aria-label="([^"]+)"/)[1];
+  assert.match(sky,/Claude Code weekly, 40% left, may run out Fri 2\u00a0?\s?PM|Claude Code weekly, 40% left, may run out Fri 2 PM/,'the sky names the rings with a reading');
+  assert.doesNotMatch(sky,/Not reported|has no plan|Off/i,'and leaves out the ones without one, as the drawing does');
   const fonts=[...html.matchAll(/url\(fonts\/([\w.-]+)\)/g)].map(match=>match[1]);
   assert.deepEqual([...new Set(fonts)].sort(),LANDING_FONTS.map(([,font])=>font).sort(),'the page asks for exactly the fonts the build copies');
   assert.equal(renderLanding(),html,'the same page every build');

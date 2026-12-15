@@ -243,7 +243,8 @@ footer .wrap{display:flex;justify-content:space-between;gap:16px;align-items:cen
   .rlab{flex-direction:column;gap:4px}
   .inst,.panel{border-radius:18px}
   .term{font-size:11px}
-  .term .row{grid-template-columns:max-content;column-gap:0}
+  .term{overflow-x:visible}
+  .term .row{grid-template-columns:minmax(0,1fr);column-gap:0;white-space:pre-wrap;overflow-wrap:anywhere}
   .term .who{display:none}
   .days{column-gap:6px}
   .day em{font-size:9.5px;letter-spacing:-.02em}
