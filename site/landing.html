@@ -1,10 +1,4 @@
 <!DOCTYPE html>
-<!--
-  Round 3: Almanac with a live instrument
-  Idea: an editorial page that leads with the forecast Observatory shows. The week's chart is a slider: scrub any hour
-  and the Refractor, the headline and the forecast are worked out again from the readings by the product's own rule.
-  The menu bar panel and a dashboard slice follow as framed exhibits, all from one sample moment.
--->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -223,6 +217,7 @@ table.reads{width:100%;border-collapse:collapse;font-size:15px;margin-top:6px}
 .cmd .sc{position:relative;min-width:0}
 .cmd pre{font-family:'Geist Mono',monospace;font-size:clamp(13px,1.4vw,15px);white-space:pre;overflow-x:auto;padding:9px 24px 9px 0;scrollbar-width:thin}
 .cmd .sc::after{content:"";position:absolute;top:0;right:0;bottom:0;width:28px;background:linear-gradient(90deg,transparent,var(--paper));pointer-events:none}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .copy{display:none;font:inherit;font-size:12.5px;color:var(--text);background:var(--bg);border:1px solid var(--hair);border-radius:7px;padding:5px 10px;cursor:pointer}
 .js .copy{display:inline-block}
 .copy:focus-visible{outline:2px solid var(--claude)}
@@ -305,7 +300,8 @@ footer a{text-decoration:none}
 
   <section class="hero" id="top">
     <p class="eyebrow" id="eyebrow">{{EYEBROW}}</p>
-    <h1 id="headline" aria-live="polite">{{H1}}</h1>
+    <h1 id="headline">{{H1}}</h1>
+    <p class="sr" id="said" aria-live="polite"></p>
     <div class="under">
       <p>Observatory is a menu bar app and a local dashboard. It shows where your Claude Code and Codex usage went, what it shipped, and when each plan limit runs out at your current pace.</p>
       <div class="cta">
@@ -317,14 +313,14 @@ footer a{text-decoration:none}
     <figure class="chart" id="chart">
       <figcaption class="chead">
         <div class="readout"><span id="rmark">{{RMARK}}</span><b id="rpct">{{RPCT}}</b><span class="rw"><span><b id="rname">{{RNAME}}</b>, percent used</span><span id="rwhen">{{RWHEN}}</span></span></div>
-        <div class="mid"><span class="seg" role="group" aria-label="Limit shown"><button type="button" data-s="all" aria-pressed="true">All models</button><button type="button" data-s="fable" aria-pressed="false">Fable</button></span></div>
+        <div class="mid"><span class="seg" role="group" aria-label="Limit shown"><button type="button" data-s="all" aria-pressed="{{ALL_PRESSED}}">All models</button><button type="button" data-s="fable" aria-pressed="{{FABLE_PRESSED}}">Fable</button></span></div>
         <div class="key"><span><i></i>Hourly readings</span><span><i class="proj"></i>At this pace</span><span><i class="even"></i>Even pace</span></div>
       </figcaption>
-      <div class="slider" id="slider" role="slider" tabindex="0" aria-label="Moment in the week" aria-valuemin="0" aria-valuemax="138.6" aria-valuenow="{{VNOW}}" aria-valuetext="{{VTEXT}}">
+      <div class="slider" id="slider" data-label="Moment in the week" data-max="138.6" data-now="{{VNOW}}" data-text="{{VTEXT}}">
         <svg class="burn dk" viewBox="0 0 1000 470" aria-hidden="true">{{SVG_DK}}</svg>
         <svg class="burn ph" viewBox="0 0 600 570" aria-hidden="true">{{SVG_PH}}</svg>
       </div>
-      <div class="csub"><span>The week from Fri 5 PM to the reset, one reading an hour. The pace is the last day of readings.</span><span class="hint">Drag or hover to see any hour. Arrow keys step an hour, Shift steps a day.</span></div>
+      <div class="csub"><span>The week from Fri 5 PM to the reset, one reading an hour. Each hour is forecast by the app's own code from the readings before it.</span><span class="hint">Drag or hover to see any hour. Arrow keys step an hour, Shift steps a day.</span></div>
     </figure>
   </section>
 
@@ -332,7 +328,7 @@ footer a{text-decoration:none}
     <div class="sech"><h2>In the menu bar</h2><span class="aside">Mac menu bar, Windows tray</span></div>
     <div class="mb">
       <div>
-        <p>The icon is a telescope whose tube fills for the share of the Claude weekly limit used. The percent sits beside it, with each model's own weekly percent stacked next to it.</p>
+        <p>The icon is a telescope whose tube fills for the share of the Claude weekly limit used. On a Mac the percent sits beside it, with each model's own weekly percent stacked next to it. On Windows the percent leads the tooltip.</p>
         <p>Click it for the panel. It leads with the limit closest to running out, here Fable, then shows what is running now, with Open dashboard and Refresh.</p>
         <ul class="states" aria-label="What the star shows">
           <li><svg aria-hidden="true"><use href="#mark"/></svg><span>Dot: the limit lasts to the reset</span><span></span></li>
@@ -341,7 +337,7 @@ footer a{text-decoration:none}
           <li><svg aria-hidden="true"><use href="#off"/></svg><span>No star: off</span><span></span></li>
         </ul>
       </div>
-      <div class="exhibit" role="img" aria-label="A recreation of the menu bar and the Observatory panel at Thu 11:36 AM: week 78 percent used, Fable 88 percent, Fable may run out Thu 9 PM">
+      <div class="exhibit" role="img" aria-label="A recreation of the menu bar and the Observatory panel at Thu 11:36 AM: week 78 percent used, Fable 88 percent, {{PANEL_TEXT}}">
         <div class="exh">Menu bar and panel, Thu 11:36 AM</div>
         <div class="menubar"><span class="obs"><svg><use href="#over"/></svg><b>78%</b><span class="stack"><i>Fable</i><i>88%</i></span></span><span>Thu 11:36 AM</span></div>
         <div class="panel">
@@ -350,7 +346,7 @@ footer a{text-decoration:none}
             <div><div class="pn-l">FABLE</div><div class="pn-big">88<small>%</small></div><div class="meter"><i style="width:88%"></i></div></div>
           </div>
           <div class="pn-sub"><span>78% of the week used</span><span>Resets Fri 5 PM</span></div>
-          <div class="pn-say">Fable may run out <em>Thu 9 PM</em>.</div>
+          <div class="pn-say">{{PANEL_SAY}}</div>
           <div class="pn-hr"></div>
           <div class="pn-eng"><span><span class="dotc"></span>Codex weekly</span><div class="meter codex"><i style="width:41%"></i></div><span class="mono r">41%</span></div>
           <div class="pn-hr"></div>
@@ -408,7 +404,7 @@ footer a{text-decoration:none}
         <ul class="keep">
           <li>No account, no hosted service and no telemetry.</li>
           <li>Nothing in it calls a model.</li>
-          <li>The dashboard listens on 127.0.0.1 only and accepts only GET and HEAD requests.</li>
+          <li>The dashboard listens on this computer only and accepts only GET and HEAD requests.</li>
           <li>It only watches. It does not start, stop or answer an agent.</li>
           <li>Fonts are bundled, so the dashboard loads nothing from the network.</li>
         </ul>
@@ -425,7 +421,7 @@ footer a{text-decoration:none}
         <tr><td>Claude Code</td><td><code>~/.claude/projects</code></td><td>Tokens per day, hour and model, and per session its title, times, models, subagent counts and the repositories it wrote to</td></tr>
         <tr><td>Codex</td><td><code>~/.codex</code></td><td>Tokens per day and model, and the same per-session facts where Codex records them</td></tr>
         <tr><td>Commits</td><td>The local git repositories a session wrote to</td><td>Commit counts per session and whether they reached the default branch (estimated)</td></tr>
-        <tr><td>Screen time</td><td>ActivityWatch on 127.0.0.1, if you run it</td><td>Seconds per app and category</td></tr>
+        <tr><td>Screen time</td><td>ActivityWatch on this computer, if you run it</td><td>Seconds per app and category</td></tr>
       </tbody>
     </table>
     <p class="tnote">Snapshots hold no prompts, responses, commands, window titles, paths or credentials. Set <code>"sessions": { "titles": false }</code> to keep a short hash instead of session titles.</p>
@@ -451,46 +447,62 @@ footer a{text-decoration:none}
   </footer>
 </div>
 <script>
-var R={{READINGS}};
+var R={{READINGS}},F={{FORECASTS}};
 {{CHART}}
 (function(){
-  var C=ObsChart,key='all',home=C.NOW,shown=C.NOW;
+  var C=ObsChart,key='{{KEY}}',home=C.NOW,shown=C.NOW,NOWT=C.label(C.NOW);
   var $=function(id){return document.getElementById(id);};
   var slider=$('slider'),dk=slider.querySelector('svg.dk'),ph=slider.querySelector('svg.ph');
-  function h1(s){return s.f.status==='early'?s.name+': Too early to forecast.':s.lead+(s.at?' <em>'+s.at+'</em>':'')+'.';}
+  // The slider is only a control once this script runs: without it the page is the finished picture.
+  slider.setAttribute('role','slider');slider.tabIndex=0;slider.setAttribute('aria-label',slider.dataset.label);
+  slider.setAttribute('aria-valuemin','0');slider.setAttribute('aria-valuemax',slider.dataset.max);
+  slider.setAttribute('aria-valuenow',slider.dataset.now);slider.setAttribute('aria-valuetext',slider.dataset.text);
+  function h1(s){return s.at?s.lead+' <em>'+s.at+'</em>'+(s.tail?' '+s.tail:'')+'.':s.lead+'.';}
   function draw(t){
-    shown=t;var s=C.state(R,key,t);
-    $('eyebrow').textContent=s.isNow?'The forecast, Thu 11:36 AM':'The forecast at '+s.when;
+    shown=t;var s=C.state(R,F,key,t);
+    $('eyebrow').textContent=s.isNow?'The forecast, '+NOWT:'The forecast at '+s.when;
     $('headline').innerHTML=h1(s);
     $('rmark').innerHTML=C.mark(s.used,s.star);$('rpct').textContent=s.used+'%';
-    $('rname').textContent=key==='all'?'Claude weekly':'Fable weekly';$('rwhen').textContent=s.isNow?'Thu 11:36 AM, now':s.when;
-    dk.innerHTML=C.svg(C.G.dk,R,key,t);ph.innerHTML=C.svg(C.G.ph,R,key,t);
+    $('rname').textContent=s.name+' weekly';$('rwhen').textContent=s.isNow?NOWT+', now':s.when;
+    dk.innerHTML=C.svg(C.G.dk,R,F,key,t);ph.innerHTML=C.svg(C.G.ph,R,F,key,t);
     slider.setAttribute('aria-valuenow',String(t));slider.setAttribute('aria-valuetext',s.valuetext);
+    return s;
   }
+  // Hovering redraws quietly. A step the visitor chose is read out once.
+  function settle(t){var s=draw(t);$('said').textContent=s.valuetext;}
   function snap(h){if(h>=C.NOW-0.3)return C.NOW;return Math.max(0,Math.min(138,Math.round(h)));}
-  function fromEvent(e){var svg=getComputedStyle(dk).display==='none'?ph:dk,r=svg.getBoundingClientRect();return snap((e.clientX-r.left)/r.width*168);}
+  function fromEvent(e){
+    var phone=getComputedStyle(dk).display==='none',svg=phone?ph:dk,G=phone?C.G.ph:C.G.dk,r=svg.getBoundingClientRect();
+    var x=(e.clientX-r.left)/r.width*G.w;return snap((x-G.x0)/(G.x1-G.x0)*C.WEEK);
+  }
   var dragging=false;
   slider.addEventListener('pointermove',function(e){var t=fromEvent(e);if(dragging)home=t;draw(t);});
-  slider.addEventListener('pointerdown',function(e){dragging=true;home=fromEvent(e);slider.setPointerCapture(e.pointerId);draw(home);});
-  slider.addEventListener('pointerup',function(){dragging=false;});
+  slider.addEventListener('pointerdown',function(e){if(e.button!==0)return;dragging=true;home=fromEvent(e);slider.setPointerCapture(e.pointerId);draw(home);});
+  slider.addEventListener('pointerup',function(){if(dragging)settle(home);dragging=false;});
+  slider.addEventListener('pointercancel',function(){dragging=false;draw(home);});
   slider.addEventListener('pointerleave',function(){if(!dragging)draw(home);});
   slider.addEventListener('keydown',function(e){
     var t=shown,step=e.shiftKey?24:1;
     if(e.key==='ArrowRight'||e.key==='ArrowUp')t=t===C.NOW?t:snap(t+step);
     else if(e.key==='ArrowLeft'||e.key==='ArrowDown')t=t===C.NOW?snap(Math.floor(t)-(step-1)):snap(t-step);
+    else if(e.key==='PageUp')t=t===C.NOW?t:snap(t+24);
+    else if(e.key==='PageDown')t=t===C.NOW?snap(Math.floor(t)-23):snap(t-24);
     else if(e.key==='Home')t=0;else if(e.key==='End')t=C.NOW;else return;
-    e.preventDefault();home=t;draw(t);
+    e.preventDefault();home=t;settle(t);
   });
   document.querySelectorAll('.seg button').forEach(function(b){b.addEventListener('click',function(){
     key=b.getAttribute('data-s');document.querySelectorAll('.seg button').forEach(function(o){o.setAttribute('aria-pressed',String(o===b));});draw(shown);
   });});
-  var at=new URLSearchParams(location.search).get('at'),m=at&&/^(fri|sat|sun|mon|tue|wed|thu)(\d{1,2})$/.exec(at);
-  if(m){var d=['fri','sat','sun','mon','tue','wed','thu'].indexOf(m[1]),hr=+m[2];if(d===0&&hr<17)d=7;home=snap(d*24+hr-17);draw(home);}
+  // ?at=tue18 opens the chart at that hour of the sample week.
+  var at=(new URLSearchParams(location.search).get('at')||'').toLowerCase(),m=/^(fri|sat|sun|mon|tue|wed|thu)(\d{1,2})$/.exec(at);
+  if(m&&+m[2]<24){var d=['fri','sat','sun','mon','tue','wed','thu'].indexOf(m[1]),hr=+m[2];if(d===0&&hr<17)d=7;var h=d*24+hr-17;if(h<=C.NOW){home=snap(h);draw(home);}}
   document.querySelectorAll('.copy').forEach(function(b){b.addEventListener('click',function(){
     var pre=b.parentNode.querySelector('pre');
-    function pick(){var r=document.createRange();r.selectNodeContents(pre);var s=getSelection();s.removeAllRanges();s.addRange(r);b.textContent='Selected';setTimeout(function(){b.textContent='Copy';},1500);}
+    var label=b.getAttribute('aria-label');
+    function show(word){b.textContent=word;b.setAttribute('aria-label',word);$('said').textContent=word;setTimeout(function(){b.textContent='Copy';b.setAttribute('aria-label',label);},1500);}
+    function pick(){var r=document.createRange();r.selectNodeContents(pre);var s=getSelection();s.removeAllRanges();s.addRange(r);show('Selected');}
     if(!navigator.clipboard){pick();return;}
-    navigator.clipboard.writeText(pre.textContent).then(function(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy';},1500);},pick);
+    navigator.clipboard.writeText(pre.textContent).then(function(){show('Copied');},pick);
   });});
 })();
 </script>

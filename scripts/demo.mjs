@@ -14,6 +14,8 @@ const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const FICTIONAL_DEVICES=['Studio','Tower','Lab'];
 const ALLOWED_FILE=/^(index\.html|og\.png|fonts\/geist-[\w-]+\.woff2|demo\/(index\.html|local\/(combined|summary|views)\.json|assets\/[\w-]+\.(js|css|svg|png|woff2)))$/;
 const PAGES=['index.html','demo/index.html'];
+// A root-relative or protocol-relative path in an attribute, a srcset or CSS: each breaks under a subpath.
+const ABSOLUTE=/(?:\b(?:src|href|srcset|action|poster)\s*=\s*["']?\s*|url\(\s*["']?)\//i;
 // Where the demo is published, for the link preview that chat apps and social sites draw.
 export const DEMO_URL='https://observatory.arackal.org/';
 export const DEMO_DESCRIPTION='A dashboard that shows where your Claude Code and Codex usage went, what it shipped, and when each plan limit runs out.';
@@ -54,7 +56,7 @@ export async function checkDemo(dir,{patterns=forbidden()}={}) {
   for (const page of PAGES) {
     const html=files.includes(page)?await readFile(path.join(dir,page),'utf8'):'';
     if (!html) problems.push(`${page} is missing`);
-    if (/(src|href)="\//.test(html)) problems.push(`${page} uses an absolute path, which breaks under a subpath`);
+    if (ABSOLUTE.test(html)) problems.push(`${page} uses an absolute path, which breaks under a subpath`);
   }
   let data=null;
   try {data=JSON.parse(await readFile(path.join(dir,'demo','local','combined.json'),'utf8'));} catch {problems.push('demo/local/combined.json is missing or not JSON');}

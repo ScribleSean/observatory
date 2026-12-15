@@ -7,7 +7,8 @@ import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {checkDemo,withLinkPreview,DEMO_URL,LANDING_DESCRIPTION} from './demo.mjs';
-import {renderLanding,LANDING_FONTS} from './landing.mjs';
+import {renderLanding,forecastsFor,LANDING_FONTS} from './landing.mjs';
+import {windowForecast} from '../lib/forecast.mjs';
 import {snapshotNow} from '../lib/demo-clock.mjs';
 import {sampleR2Combined} from '../lib/sample-r2.mjs';
 import {claimedRunout,shown} from '../lib/forecast.mjs';
@@ -38,6 +39,8 @@ test('the demo check passes fictional output and refuses anything else',async()=
   assert.ok(await refused({extra:{'fonts/other.woff2':'font'}}));
   assert.ok(await refused({html:'<script type="module" src="/assets/index-a1.js"></script>'}));
   assert.ok(await refused({landing:'<a href="/demo/">Demo</a>'}));
+  for (const landing of ["<a href='/demo/'>Demo</a>",'<img srcset="/og.png 2x">','<style>@font-face{src:url(/fonts/a.woff2)}</style>','<script src="//cdn.example/x.js"></script>'])
+    assert.ok(await refused({landing}),landing);
   assert.ok(await refused({landing:'<p>/Users/someone</p>'}));
 });
 
@@ -122,8 +125,9 @@ test('the demo may ship an empty saved-views list, so the dashboard asks for no 
   assert.deepEqual(await checkDemo(await demoFolder({extra:{'demo/local/views.json':views}})),[]);
 });
 
-test('the landing page is complete without JavaScript and links to the demo beside it',()=>{
+test('the landing page is complete without JavaScript and links to the demo beside it',async()=>{
   const html=renderLanding();
+  assert.deepEqual(await checkDemo(await demoFolder({landing:withLinkPreview(html,{description:LANDING_DESCRIPTION})})),[],'the real page passes the check the deploy runs');
   assert.doesNotMatch(html,/\{\{[A-Z_]+\}\}/,'every placeholder is filled');
   assert.doesNotMatch(html,/(src|href)="\//,'no absolute path, so it works under a subpath');
   assert.match(html,/href="\.\/demo\/"/);
@@ -136,4 +140,22 @@ test('the landing page is complete without JavaScript and links to the demo besi
   assert.equal((previewed.match(/<meta name="description"/g)??[]).length,1,'one description');
   assert.match(previewed,new RegExp(`<meta property="og:url" content="${DEMO_URL}"/>`));
   assert.match(withLinkPreview('<head></head>',{url:`${DEMO_URL}demo/`}),new RegExp(`og:url" content="${DEMO_URL}demo/"`));
+});
+
+test('the landing page says what the app itself forecasts at every hour of the sample week',()=>{
+  const readings=JSON.parse(readFileSync(new URL('../site/readings.json',import.meta.url),'utf8'));
+  for (const key of ['all','fable']) {
+    const used=readings[key], hours=[...Array(139).keys(),138.6], forecasts=forecastsFor(used);
+    assert.equal(forecasts.length,used.length,'one forecast per reading');
+    const opens=Date.UTC(2026,11,4,17), resets=opens+168*3600000;
+    for (const index of [0,30,90,120,hours.length-1]) {
+      const now=opens+hours[index]*3600000;
+      const record=windowForecast({remaining:100-used[index],resetsAt:new Date(resets).toISOString(),durationMinutes:10080,
+        readings:hours.slice(0,index).map((hour,j)=>({at:opens+hour*3600000,remaining:100-used[j],resetsAt:resets})),now});
+      assert.equal(forecasts[index].s,record.status,`${key} at hour ${hours[index]}`);
+    }
+  }
+  const html=renderLanding(), now=forecastsFor(readings.fable).at(-1);
+  assert.equal(now.s,'runs-out','the sample moment has a limit running out, so the hero shows a run-out');
+  assert.ok(html.includes(`<h1 id="headline">Fable${now.l} <em>${now.w}</em>`),'and the hero says it in the app\'s words');
 });

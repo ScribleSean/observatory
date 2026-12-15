@@ -11,31 +11,17 @@ var ObsChart = (function () {
   }
   function valueAt(r, t) { var v = 0; for (var i = 0; i < T.length && T[i] <= t + 1e-9; i++) v = r[i]; return v; }
 
-  // The product's rule: the pace is the last day of readings (the time since the window opened, when that is less),
-  // a window says nothing until a tenth of it has passed unless 25% or less is left or it burns fast, and a run-out
-  // time is said to the hour.
-  function forecast(r, t) {
-    var used = valueAt(r, t), left = 100 - used;
-    var fast = used >= 20 && used / 100 >= 3 * t / WEEK;
-    if (t < WEEK * 0.1 && left > 25 && !fast) return { used: used, status: 'early', rate: null };
-    var span = Math.min(24, t), rate = span > 0 ? (used - valueAt(r, t - span)) / span : 0;
-    if (rate > 0) {
-      var out = t + left / rate;
-      if (out < WEEK) return { used: used, status: 'runs-out', rate: rate, at: Math.round(out) };
-    }
-    return { used: used, status: 'room', rate: rate, tight: left <= 25 };
-  }
+  // Each hour's forecast is the app's own (lib/forecast.mjs windowForecast and worded), worked out by the build from
+  // the readings before that hour and passed in as F: {s: status, l, w, x: the headline's lead, time and tail,
+  // r: the claimed run-out in hours since the window opened, k: the share left at the reset}.
+  function at(F, key, t) { var i = T.indexOf(t); return F[key][i < 0 ? T.length - 1 : i]; }
 
-  function state(R, key, t) {
-    var f = forecast(R[key], t), name = NAMES[key], when = label(t), lead, at = '', phrase;
-    if (f.status === 'early') { lead = name + ':'; phrase = 'Too early to forecast'; }
-    else if (f.status === 'runs-out') { lead = name + ' may run out'; at = label(f.at); phrase = 'may run out ' + at; }
-    else if (f.tight) { lead = name + ' lasts until'; at = 'Fri 5 PM'; phrase = 'lasts until Fri 5 PM'; }
-    else { lead = name + ' has room'; at = 'to the reset'; phrase = 'has room to the reset'; }
-    var pct = Math.round(f.used);
-    return { t: t, key: key, name: name, when: when, lead: lead, at: at, phrase: phrase, used: pct,
-      star: f.status === 'runs-out' ? 'bar' : 'dot', isNow: Math.abs(t - NOW) < 1e-6, f: f,
-      valuetext: when + ', ' + pct + '% used, ' + name + ' ' + (f.status === 'early' ? 'too early to forecast' : phrase) };
+  function state(R, F, key, t) {
+    var f = at(F, key, t), name = NAMES[key], when = label(t), used = Math.round(valueAt(R[key], t));
+    var head = f.w ? f.l + ' ' + f.w + (f.x ? ' ' + f.x : '') : f.l;
+    return { t: t, key: key, name: name, when: when, lead: f.l, at: f.w, tail: f.x, used: used,
+      star: f.s === 'runs-out' ? 'bar' : 'dot', isNow: Math.abs(t - NOW) < 1e-6, f: f,
+      valuetext: when + ', ' + used + '% used, ' + head };
   }
 
   // The Refractor at side 18 (lib/glance-icon.mjs SNAPPED[18]): the tube fills to the share used, the star is the state.
@@ -49,8 +35,8 @@ var ObsChart = (function () {
       + '</svg>';
   }
 
-  function svg(G, R, key, t) {
-    var r = R[key], s = state(R, key, t), f = s.f;
+  function svg(G, R, F, key, t) {
+    var r = R[key], s = state(R, F, key, t), f = s.f;
     var X = function (h) { return +(G.x0 + h * (G.x1 - G.x0) / WEEK).toFixed(1); };
     var Y = function (p) { return +(G.yb - p * (G.yb - G.yt) / 100).toFixed(1); };
     var fs = G.fs, o = [];
@@ -67,10 +53,10 @@ var ObsChart = (function () {
     o.push('<path class="area later" d="' + area + '"/><path class="line later" d="' + d + '"/>');
     o.push('<g clip-path="url(#past-' + G.id + ')"><path class="area" d="' + area + '"/><path class="line" d="' + d + '"/></g>');
     o.push('<path class="reset" d="M' + X(WEEK) + ' ' + G.yt0 + 'V' + G.yb + '"/>');
-    var sx = X(t), sy = Y(f.used);
+    var sx = X(t), sy = Y(s.used);
     o.push('<path class="scrub" d="M' + sx + ' ' + G.yt0 + 'V' + G.yb + '"/>');
-    if (f.status === 'runs-out') {
-      var rx = X(f.at), ry = Y(100);
+    if (f.s === 'runs-out' && f.r !== null) {
+      var rx = X(f.r), ry = Y(100);
       o.push('<path class="proj" d="M' + sx + ' ' + sy + 'L' + rx + ' ' + ry + '"/>');
       o.push('<circle class="ring" cx="' + rx + '" cy="' + ry + '" r="' + (fs * 0.42).toFixed(1) + '"/>');
       var w = Math.max(s.at.length, 11) * fs * 0.62 + fs * 1.2, bh = fs * 2.9, right = rx - fs * 0.9, left = right - w, by = ry + fs * 0.9;
@@ -78,9 +64,9 @@ var ObsChart = (function () {
       o.push('<path class="leader" d="M' + rx + ' ' + ry + 'L' + (left > rx ? left : right).toFixed(1) + ' ' + (by + fs * 0.4).toFixed(1) + '"/>');
       o.push('<rect class="call" x="' + left.toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + w.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="' + (fs * 0.45).toFixed(1) + '"/>');
       o.push('<text class="callt" x="' + (left + fs * 0.6).toFixed(1) + '" y="' + (by + fs * 1.25).toFixed(1) + '">' + s.at + '</text>');
-      o.push('<text class="calls" x="' + (left + fs * 0.6).toFixed(1) + '" y="' + (by + fs * 2.35).toFixed(1) + '">at this pace</text>');
-    } else if (f.status === 'room' && f.rate > 0) {
-      var end = Math.min(100, f.used + f.rate * (WEEK - t));
+      o.push('<text class="calls" x="' + (left + fs * 0.6).toFixed(1) + '" y="' + (by + fs * 2.35).toFixed(1) + '">' + (f.x || 'forecast range') + '</text>');
+    } else if (f.s === 'room' && f.k !== null) {
+      var end = 100 - f.k;
       o.push('<path class="proj" d="M' + sx + ' ' + sy + 'L' + X(WEEK) + ' ' + Y(end) + '"/>');
     }
     o.push('<circle class="dot" cx="' + sx + '" cy="' + sy + '" r="' + (fs * 0.4).toFixed(1) + '"/>');
@@ -89,7 +75,7 @@ var ObsChart = (function () {
     return o.join('');
   }
 
-  return { NOW: NOW, label: label, state: state, svg: svg, mark: mark,
+  return { NOW: NOW, T: T, WEEK: WEEK, label: label, state: state, svg: svg, mark: mark,
     G: { dk: { id: 'dk', w: 1000, h: 470, x0: 0, x1: 998, yt: 58, yt0: 30, yb: 420, fs: 13, ay: 454 },
          ph: { id: 'ph', w: 600, h: 570, x0: 0, x1: 597, yt: 72, yt0: 40, yb: 500, fs: 21, ay: 546 } } };
 })();
