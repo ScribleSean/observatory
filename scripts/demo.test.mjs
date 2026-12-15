@@ -6,7 +6,8 @@ import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {checkDemo,withLinkPreview,DEMO_URL} from './demo.mjs';
+import {checkDemo,withLinkPreview,DEMO_URL,LANDING_DESCRIPTION} from './demo.mjs';
+import {renderLanding,LANDING_FONTS} from './landing.mjs';
 import {snapshotNow} from '../lib/demo-clock.mjs';
 import {sampleR2Combined} from '../lib/sample-r2.mjs';
 import {claimedRunout,shown} from '../lib/forecast.mjs';
@@ -14,11 +15,11 @@ import {freshness} from '../lib/panel-data.mjs';
 
 const fictional={demo:true,devices:[{host:'Mac',name:'Studio'},{host:'Windows',name:'Tower'},{host:'Linux',name:'Lab'}]};
 
-async function demoFolder({html='<script type="module" src="./assets/index-a1.js"></script>',data=fictional,extra={}}={}) {
+async function demoFolder({html='<script type="module" src="./assets/index-a1.js"></script>',landing='<a href="./demo/">Demo</a>',data=fictional,extra={}}={}) {
   const dir=await mkdtemp(path.join(tmpdir(),'observatory-demo-'));
-  await mkdir(path.join(dir,'assets'));
-  await mkdir(path.join(dir,'local'));
-  const files={'index.html':html,'assets/index-a1.js':'fetch("./local/combined.json")','local/combined.json':JSON.stringify(data),...extra};
+  for (const folder of ['fonts','demo/assets','demo/local']) await mkdir(path.join(dir,folder),{recursive:true});
+  const files={'index.html':landing,'fonts/geist-sans-latin-400-normal.woff2':'font','demo/index.html':html,
+    'demo/assets/index-a1.js':'fetch("./local/combined.json")','demo/local/combined.json':JSON.stringify(data),...extra};
   for (const [file,text] of Object.entries(files)) await writeFile(path.join(dir,file),text);
   return dir;
 }
@@ -31,9 +32,13 @@ test('the demo check passes fictional output and refuses anything else',async()=
   assert.ok(await refused({data:{...fictional,path:'/Users/someone/project'}}));
   assert.ok(await refused({data:{...fictional,path:'/home/someone/project'}}));
   assert.ok(await refused({data:{...fictional,path:'C:\\Users\\someone'}}));
-  assert.ok(await refused({extra:{'assets/index-a1.js':'fetch("http://127.0.0.1:5601/local/combined.json")'}}));
-  assert.ok(await refused({extra:{'assets/index-a1.js.map':'{}'}}));
+  assert.ok(await refused({extra:{'demo/assets/index-a1.js':'fetch("http://127.0.0.1:5601/local/combined.json")'}}));
+  assert.ok(await refused({extra:{'demo/assets/index-a1.js.map':'{}'}}));
+  assert.ok(await refused({extra:{'local/combined.json':JSON.stringify(fictional)}}),'data only under demo/');
+  assert.ok(await refused({extra:{'fonts/other.woff2':'font'}}));
   assert.ok(await refused({html:'<script type="module" src="/assets/index-a1.js"></script>'}));
+  assert.ok(await refused({landing:'<a href="/demo/">Demo</a>'}));
+  assert.ok(await refused({landing:'<p>/Users/someone</p>'}));
 });
 
 test('the demo reads its snapshot at the moment it was made, whatever the visitor\'s clock',()=>{
@@ -114,5 +119,21 @@ test('the demo page carries a large link preview with a 1200 by 630 image',async
 
 test('the demo may ship an empty saved-views list, so the dashboard asks for no missing file',async()=>{
   const views=JSON.stringify({schema:'observatory-views/1',views:[]});
-  assert.deepEqual(await checkDemo(await demoFolder({extra:{'local/views.json':views}})),[]);
+  assert.deepEqual(await checkDemo(await demoFolder({extra:{'demo/local/views.json':views}})),[]);
+});
+
+test('the landing page is complete without JavaScript and links to the demo beside it',()=>{
+  const html=renderLanding();
+  assert.doesNotMatch(html,/\{\{[A-Z_]+\}\}/,'every placeholder is filled');
+  assert.doesNotMatch(html,/(src|href)="\//,'no absolute path, so it works under a subpath');
+  assert.match(html,/href="\.\/demo\/"/);
+  assert.match(html,/<h1 id="headline"[^>]*>[^<]+/,'the headline is written into the page');
+  assert.equal((html.match(/<svg class="burn (dk|ph)"[^>]*><[a-z]/g)??[]).length,2,'both charts are drawn into the page');
+  const fonts=[...html.matchAll(/url\(fonts\/([\w.-]+)\)/g)].map(match=>match[1]);
+  assert.deepEqual([...new Set(fonts)].sort(),LANDING_FONTS.map(([,font])=>font).sort(),'the page asks for exactly the fonts the build copies');
+  assert.equal(renderLanding(),html,'the same page every build');
+  const previewed=withLinkPreview(html,{description:LANDING_DESCRIPTION});
+  assert.equal((previewed.match(/<meta name="description"/g)??[]).length,1,'one description');
+  assert.match(previewed,new RegExp(`<meta property="og:url" content="${DEMO_URL}"/>`));
+  assert.match(withLinkPreview('<head></head>',{url:`${DEMO_URL}demo/`}),new RegExp(`og:url" content="${DEMO_URL}demo/"`));
 });

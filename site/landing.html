@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<!--
+  Round 3: Almanac with a live instrument
+  Idea: an editorial page that leads with the forecast Observatory shows. The week's chart is a slider: scrub any hour
+  and the Refractor, the headline and the forecast are worked out again from the readings by the product's own rule.
+  The menu bar panel and a dashboard slice follow as framed exhibits, all from one sample moment.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Observatory: when your Claude Code and Codex limits run out</title>
+<script>(function(){var d=document.documentElement,t=new URLSearchParams(location.search).get('theme');if(t==='dark'||t==='light')d.dataset.theme=t;d.classList.add('js');})();</script>
+<style>
+@font-face{font-family:Geist;font-weight:400;font-display:swap;src:url(fonts/geist-sans-latin-400-normal.woff2) format('woff2')}
+@font-face{font-family:Geist;font-weight:500;font-display:swap;src:url(fonts/geist-sans-latin-500-normal.woff2) format('woff2')}
+@font-face{font-family:Geist;font-weight:600;font-display:swap;src:url(fonts/geist-sans-latin-600-normal.woff2) format('woff2')}
+@font-face{font-family:'Geist Mono';font-weight:400;font-display:swap;src:url(fonts/geist-mono-latin-400-normal.woff2) format('woff2')}
+
+:root{
+  color-scheme:light;
+  --bg:#edeae5;--paper:#f4f1ec;--lift:#faf8f5;--text:#292d28;--muted:#5b6056;--faint:#666a61;--track:#dadbd3;
+  --claude:#a3532f;--claude-line:#b5633c;--codex:#2e6e9e;--green:#4f6b4a;--rule:#292d28;--hair:rgba(0,0,0,.13);--hair2:rgba(0,0,0,.07);
+  --bar:#f7f5f1;--shadow:0 18px 40px rgba(41,45,40,.14),0 2px 6px rgba(41,45,40,.08);
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){
+  color-scheme:dark;
+  --bg:#1c1d1b;--paper:#232421;--lift:#2c2d2a;--text:#f0eee8;--muted:#b3b7ac;--faint:#8d9187;--track:#3b3e37;
+  --claude:#cb7550;--claude-line:#cb7550;--codex:#4f95cf;--green:#86a87b;--rule:#f0eee8;--hair:rgba(255,255,255,.13);--hair2:rgba(255,255,255,.07);
+  --bar:#2a2b28;--shadow:0 18px 40px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.3);
+}}
+:root[data-theme=dark]{
+  color-scheme:dark;
+  --bg:#1c1d1b;--paper:#232421;--lift:#2c2d2a;--text:#f0eee8;--muted:#b3b7ac;--faint:#8d9187;--track:#3b3e37;
+  --claude:#cb7550;--claude-line:#cb7550;--codex:#4f95cf;--green:#86a87b;--rule:#f0eee8;--hair:rgba(255,255,255,.13);--hair2:rgba(255,255,255,.07);
+  --bar:#2a2b28;--shadow:0 18px 40px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.3);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{background:var(--bg);-webkit-text-size-adjust:100%}
+body{font-family:Geist,system-ui,sans-serif;color:var(--text);background:var(--bg);font-size:17px;line-height:1.55;overflow-x:hidden;font-variant-numeric:tabular-nums}
+a{color:inherit}
+.mono{font-family:'Geist Mono',ui-monospace,monospace}
+.wrap{width:min(1200px,100% - 40px);margin-inline:auto}
+.r{text-align:right}
+.nw{white-space:nowrap}
+
+/* masthead */
+.mast{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:22px 0 14px;border-bottom:3px double var(--rule)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:600;font-size:19px;letter-spacing:-.01em;text-decoration:none}
+.brand svg{width:26px;height:26px;color:var(--claude-line)}
+.mast nav{display:flex;gap:22px;font-size:15px;color:var(--muted)}
+.mast nav a{text-decoration:none}.mast nav a:hover{color:var(--text)}
+.dateline{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid var(--rule);font-family:'Geist Mono',monospace;font-size:12.5px;color:var(--muted)}
+.dateline b{font-weight:400;color:var(--text)}
+
+/* hero */
+.hero{padding:clamp(36px,6vw,68px) 0 0}
+.eyebrow{font-family:'Geist Mono',monospace;font-size:13px;color:var(--claude);letter-spacing:.06em;text-transform:uppercase}
+h1{font-size:clamp(42px,7.4vw,104px);line-height:.96;letter-spacing:-.035em;font-weight:600;margin-top:14px;max-width:13.5ch;min-height:2em}
+h1 em{font-style:normal;color:var(--claude-line);white-space:nowrap}
+.under{display:grid;grid-template-columns:1.2fr 1fr;gap:clamp(20px,5vw,72px);margin-top:28px;align-items:end}
+.under p{color:var(--muted);font-size:clamp(17px,1.5vw,19px);max-width:34em}
+.cta{display:flex;flex-wrap:wrap;gap:12px;justify-content:flex-end}
+.btn{display:inline-flex;align-items:center;gap:8px;height:46px;padding:0 20px;border-radius:999px;font-weight:500;font-size:16px;text-decoration:none;border:1px solid var(--rule)}
+.btn.primary{background:var(--text);color:var(--bg)}
+.btn svg{width:18px;height:18px}
+
+/* chart */
+.chart{margin-top:40px;border-top:1px solid var(--rule);padding-top:16px}
+.chead{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:14px 28px}
+.readout{display:flex;align-items:center;gap:14px}
+.readout svg{width:46px;height:46px;color:var(--text);flex:none}
+.readout b{font-family:'Geist Mono',monospace;font-weight:400;font-size:34px;letter-spacing:-.04em;line-height:1}
+.readout .rw{display:flex;flex-direction:column;line-height:1.3}
+.readout .rw span{font-size:13.5px;color:var(--muted)}
+.readout .rw span b{font-family:inherit;font-size:inherit;letter-spacing:0;font-weight:600;color:var(--text)}
+.mid{display:flex;justify-content:center}
+.seg{display:none;border:1px solid var(--hair);border-radius:8px;padding:2px;gap:2px}
+.js .seg{display:inline-flex}
+.seg button{font:inherit;font-size:13.5px;color:var(--muted);background:none;border:0;border-radius:6px;padding:4px 11px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--lift);color:var(--text);box-shadow:0 0 0 1px var(--hair)}
+.seg button:focus-visible{outline:2px solid var(--claude);outline-offset:1px}
+.key{display:flex;gap:16px;flex-wrap:wrap;align-items:center;font-size:13.5px;color:var(--muted)}
+.key span{display:inline-flex;align-items:center;gap:7px}
+.key i{display:inline-block;width:18px;height:0;border-top:2.5px solid var(--claude-line)}
+.key i.even{border-top:1.5px dashed var(--faint)}
+.key i.proj{border-top:2.5px dotted var(--claude-line)}
+.slider{display:block;margin-top:10px;outline:none;border-radius:6px;touch-action:pan-y;cursor:ew-resize}
+.slider:focus-visible{box-shadow:0 0 0 2px var(--claude)}
+svg.burn{display:block;width:100%;height:auto;overflow:visible;user-select:none;-webkit-user-select:none}
+svg.burn.ph{display:none}
+.burn text{font-family:'Geist Mono',monospace;fill:var(--muted)}
+.burn.dk text{font-size:13px}.burn.ph text{font-size:21px}
+.burn .days text{text-anchor:middle}
+.burn .grid path{stroke:var(--hair2);stroke-width:1}
+.burn .grid path:first-child{stroke:var(--hair)}
+.burn .tick path{stroke:var(--hair);stroke-width:1}
+.burn .even{stroke:var(--faint);stroke-dasharray:5 6;stroke-width:1.4;fill:none}
+.burn .line{stroke:var(--claude-line);stroke-width:2.6;fill:none;stroke-linejoin:round}
+.burn .area{fill:var(--claude-line);opacity:.11}
+.burn .line.later{opacity:.28;stroke-width:2}
+.burn .area.later{opacity:.04}
+.burn .proj{stroke:var(--claude-line);stroke-width:2.6;fill:none;stroke-dasharray:1.5 6;stroke-linecap:round}
+.burn .ring{fill:var(--bg);stroke:var(--claude-line);stroke-width:2.5}
+.burn .dot{fill:var(--claude-line);stroke:var(--bg);stroke-width:2}
+.burn .scrub{stroke:var(--text);stroke-width:1;stroke-dasharray:2 4;opacity:.6}
+.burn .reset{stroke:var(--rule);stroke-width:1.5}
+.burn .leader{stroke:var(--claude-line);stroke-width:1}
+.burn rect.call{fill:var(--bg);stroke:var(--claude-line);stroke-width:1}
+.burn .callt{fill:var(--claude);font-family:Geist,sans-serif!important;font-weight:600}
+.burn.dk .callt{font-size:14px}.burn.ph .callt{font-size:22px}
+.burn .calls{fill:var(--muted);font-family:Geist,sans-serif!important}
+.burn.dk .calls{font-size:12px}.burn.ph .calls{font-size:18px}
+.burn .nowt{fill:var(--text)}
+.csub{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:13.5px;color:var(--muted);margin-top:10px}
+.hint{display:none}.js .hint{display:inline}
+
+/* sections */
+.sec{margin-top:clamp(64px,8vw,112px)}
+.sech{display:flex;justify-content:space-between;align-items:baseline;gap:16px;flex-wrap:wrap;border-bottom:3px double var(--rule);padding-bottom:10px}
+.sech h2{font-size:clamp(26px,3vw,38px);letter-spacing:-.035em;font-weight:600;line-height:1.1}
+.sech .aside{font-size:14px;color:var(--muted)}
+.sech a.aside{color:var(--text);text-underline-offset:3px}
+.lead2{color:var(--muted);max-width:40em;margin-top:16px}
+
+/* menu bar exhibit */
+.mb{display:grid;grid-template-columns:1fr 1.05fr;gap:clamp(28px,5vw,80px);margin-top:28px;align-items:start}
+.mb p{color:var(--muted);max-width:32em}
+.mb p+p{margin-top:12px}
+.states{list-style:none;margin-top:24px;border-top:1px solid var(--hair)}
+.states li{display:grid;grid-template-columns:36px 1fr auto;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--hair2);font-size:15px}
+.states svg{width:28px;height:28px;color:var(--text)}
+.states .on{font-weight:600}
+.states .on em{font-style:normal;font-size:12px;font-family:'Geist Mono',monospace;color:var(--text);border:1px solid var(--hair);border-radius:4px;padding:1px 6px;font-weight:400}
+.exhibit{border:1px solid var(--hair);border-radius:14px;padding:16px 16px 28px;background:var(--paper)}
+.exh{font-size:13px;color:var(--muted);margin-bottom:12px}
+.menubar{display:flex;align-items:center;justify-content:flex-end;gap:16px;height:32px;padding:0 12px;border-radius:7px;background:var(--bar);border:1px solid var(--hair2);font-size:13.5px;white-space:nowrap;color:var(--text)}
+.obs{display:flex;align-items:center;gap:5px;padding:2px 7px;border-radius:5px;background:var(--hair2)}
+.obs svg{width:18px;height:18px}
+.obs b{font-weight:500;font-size:14.5px}
+.stack{display:flex;flex-direction:column;line-height:1;font-size:9px;font-weight:500;margin-left:4px}
+.stack i{font-style:normal}.stack i+i{font-size:11.5px;margin-top:1px}
+.panel{width:min(340px,100%);margin:8px 78px 0 auto;background:var(--lift);border:1px solid var(--hair2);border-radius:12px;padding:16px 16px 12px;font-size:14px;box-shadow:var(--shadow)}
+.pn-cols{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.pn-l{font-size:11px;font-weight:600;letter-spacing:.08em;color:var(--muted)}
+.pn-big{font-size:40px;font-weight:600;letter-spacing:-.03em;line-height:1.05;margin-top:2px}
+.pn-big small{font-size:17px;font-weight:500;color:var(--muted);margin-left:2px}
+.meter{height:5px;border-radius:9px;background:var(--track);overflow:hidden;margin-top:6px}
+.meter i{display:block;height:100%;background:var(--claude-line);border-radius:9px}
+.meter.codex i{background:var(--codex)}
+.pn-sub{display:flex;justify-content:space-between;gap:8px;color:var(--muted);margin-top:10px;font-size:13px}
+.pn-say{font-weight:600;margin-top:3px}
+.pn-say em{font-style:normal;color:var(--claude)}
+.pn-hr{height:1px;background:var(--hair);margin:11px 0}
+.pn-row{display:flex;justify-content:space-between;gap:10px}
+.m{color:var(--muted)}
+.dotc{width:8px;height:8px;border-radius:50%;background:var(--codex);display:inline-block;margin-right:8px}
+.pn-eng{display:grid;grid-template-columns:1fr 76px 40px;align-items:center;gap:10px}
+.pn-eng .meter{margin:0}
+.chip{font-size:12px;color:var(--muted);margin-left:6px}
+.pn-foot{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pbtn{border:1px solid var(--hair);background:var(--paper);border-radius:7px;padding:4px 10px;font-size:13px;white-space:nowrap}
+.pn-foot .m{margin-left:auto;font-size:12px;white-space:nowrap}
+
+/* dashboard slice */
+.win{border:1px solid var(--hair);border-radius:14px;margin-top:28px;overflow:hidden}
+.tb{display:flex;align-items:center;gap:18px;padding:11px 16px;border-bottom:1px solid var(--hair);font-size:14px;white-space:nowrap;overflow:hidden}
+.tb .b{display:flex;gap:8px;align-items:center;font-weight:600}
+.tb .b svg{width:18px;height:18px;color:var(--claude-line)}
+.tabs{display:flex;gap:2px;color:var(--muted)}
+.tabs span{padding:3px 10px;border-radius:6px}
+.tabs .on{background:var(--lift);color:var(--text);box-shadow:0 0 0 1px var(--hair)}
+.scope{display:flex;gap:8px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--hair);font-size:13px;white-space:nowrap}
+.pill{border:1px solid var(--hair);border-radius:99px;padding:2px 10px;color:var(--muted)}
+.pill.on{background:var(--text);color:var(--bg);border-color:var(--text)}
+.scope .sep{width:1px;height:16px;background:var(--hair);margin:0 4px}
+.heads{display:grid;grid-template-columns:repeat(5,1fr);border-bottom:1px solid var(--hair)}
+.heads div{padding:16px 16px 14px;border-right:1px solid var(--hair2)}
+.heads div:last-child{border-right:0}
+.heads b{display:block;font-family:'Geist Mono',monospace;font-weight:400;font-size:clamp(22px,2.2vw,28px);letter-spacing:-.03em}
+.heads span{font-size:13px;color:var(--muted)}
+.heads em{display:block;font-style:normal;font-size:12px;color:var(--faint);margin-top:2px}
+table.sess{width:100%;border-collapse:collapse;font-size:14.5px}
+.sess th{font-weight:500;color:var(--muted);text-align:left;font-size:12.5px;padding:10px 16px;border-bottom:1px solid var(--hair)}
+.sess td{padding:11px 16px;border-bottom:1px solid var(--hair2)}
+.sess .r{text-align:right}
+.sess td.n{font-family:'Geist Mono',monospace}
+.sess tfoot td{border-bottom:0;border-top:1px solid var(--rule);font-weight:600}
+.sess .none{color:var(--faint)}
+.sess .ship{color:var(--green)}
+.winfoot{padding:11px 16px;border-top:1px solid var(--hair);font-size:13px;color:var(--muted)}
+.winfoot b{font-family:'Geist Mono',monospace;font-weight:400;color:var(--text)}
+
+/* computers and local */
+.two{display:grid;grid-template-columns:1fr 1fr;gap:clamp(28px,5vw,80px);margin-top:24px}
+.two h3{font-size:12.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.two p{color:var(--muted);margin-top:12px;max-width:34em}
+.pcs{margin-top:16px;border-top:1px solid var(--hair)}
+.pcs div{display:grid;grid-template-columns:110px 1fr auto;gap:12px;padding:11px 0;border-bottom:1px solid var(--hair2);font-size:15px;align-items:baseline}
+.pcs span{color:var(--muted);font-size:14px}
+.pcs .v{font-family:'Geist Mono',monospace;font-size:14px;color:var(--text)}
+.keep{list-style:none;margin-top:16px;border-top:1px solid var(--hair)}
+.keep li{padding:11px 0 11px 18px;border-bottom:1px solid var(--hair2);position:relative;font-size:15px}
+.keep li::before{content:"";position:absolute;left:0;top:1.25em;width:6px;height:6px;border-radius:50%;background:var(--claude-line)}
+
+/* reads table */
+table.reads{width:100%;border-collapse:collapse;font-size:15px;margin-top:6px}
+.reads th{text-align:left;font-weight:600;font-size:12.5px;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);padding:14px 32px 10px 0;border-bottom:1px solid var(--rule)}
+.reads td{padding:14px 32px 14px 0;border-bottom:1px solid var(--hair);vertical-align:top}
+.reads th:last-child,.reads td:last-child{padding-right:0}
+.reads td:first-child{font-weight:600;white-space:nowrap;width:15%}
+.reads td:nth-child(2){width:33%}
+.reads code{font-family:'Geist Mono',monospace;font-size:13.5px}
+.tnote{font-size:14px;color:var(--muted);margin-top:14px;max-width:52em}
+.tnote code{font-family:'Geist Mono',monospace;font-size:13px;white-space:nowrap}
+
+/* install */
+.install{display:grid;grid-template-columns:1fr 1.25fr;gap:clamp(24px,5vw,72px);margin-top:28px;align-items:start}
+.install p{color:var(--muted)}
+.cmds{display:grid;gap:10px}
+.cmd{display:grid;grid-template-columns:22px minmax(0,1fr) auto;align-items:center;gap:10px;border:1px solid var(--hair);background:var(--paper);border-radius:10px;padding:4px 6px 4px 12px}
+.cmd .no{font-family:'Geist Mono',monospace;font-size:13px;color:var(--faint)}
+.cmd .sc{position:relative;min-width:0}
+.cmd pre{font-family:'Geist Mono',monospace;font-size:clamp(13px,1.4vw,15px);white-space:pre;overflow-x:auto;padding:9px 24px 9px 0;scrollbar-width:thin}
+.cmd .sc::after{content:"";position:absolute;top:0;right:0;bottom:0;width:28px;background:linear-gradient(90deg,transparent,var(--paper));pointer-events:none}
+.copy{display:none;font:inherit;font-size:12.5px;color:var(--text);background:var(--bg);border:1px solid var(--hair);border-radius:7px;padding:5px 10px;cursor:pointer}
+.js .copy{display:inline-block}
+.copy:focus-visible{outline:2px solid var(--claude)}
+.fine{font-size:14px;color:var(--muted);margin-top:14px}
+.fine code{font-family:'Geist Mono',monospace;font-size:13px;white-space:nowrap}
+footer{margin-top:96px;border-top:3px double var(--rule);padding:22px 0 64px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;font-size:14px;color:var(--muted)}
+footer a{text-decoration:none}
+
+@media (max-width:1000px){
+  .heads{grid-template-columns:repeat(3,1fr)}
+  .heads div:nth-child(-n+3){border-bottom:1px solid var(--hair2)}
+  .tabs span:nth-child(n+4){display:none}
+  .chead{grid-template-columns:1fr auto}
+  .key{grid-column:1/-1}
+}
+@media (max-width:760px){
+  .under,.mb,.install,.two{grid-template-columns:1fr}
+  .cta{justify-content:flex-start}
+  .mast nav a.hide{display:none}
+  .dateline .hide{display:none}
+  .chead{grid-template-columns:1fr}
+  .mid{justify-content:flex-start}
+  svg.burn.dk{display:none}
+  svg.burn.ph{display:block}
+  .heads{grid-template-columns:1fr 1fr}
+  .heads div{border-right:0;border-bottom:1px solid var(--hair2)}
+  .heads div:first-child{grid-column:1/-1}
+  .tabs{display:none}
+  .panel{margin:8px 0 0 auto}
+  .sess .hm{display:none}
+  .sess th,.sess td{padding-left:10px;padding-right:10px}
+  .reads thead{display:none}
+  .reads tr{display:block;padding:14px 0;border-bottom:1px solid var(--hair)}
+  .reads td{display:block;padding:2px 0;border:0;width:auto!important}
+  .reads td:nth-child(2){color:var(--muted);font-size:14px}
+  .pcs div{grid-template-columns:76px 1fr auto}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.still *{animation:none!important;transition:none!important}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="mark" viewBox="0 0 18 18">
+      <path d="M2.5 12L12.5 7" stroke="currentColor" stroke-width="4" opacity=".28"/>
+      <path d="M2.5 12L8.7 8.9" stroke="currentColor" stroke-width="4"/>
+      <path d="M1 12.75L2.875 11.8125" stroke="currentColor" stroke-width="2"/>
+      <path d="M7.5 12L5 17M7.5 12L10 17" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      <circle cx="15" cy="4" r="2" fill="currentColor"/>
+    </symbol>
+    <symbol id="over" viewBox="0 0 18 18">
+      <path d="M2.5 12L12.5 7" stroke="currentColor" stroke-width="4" opacity=".28"/>
+      <path d="M2.5 12L10.3 8.1" stroke="currentColor" stroke-width="4"/>
+      <path d="M1 12.75L2.875 11.8125" stroke="currentColor" stroke-width="2"/>
+      <path d="M7.5 12L5 17M7.5 12L10 17" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      <rect x="14" y="1" width="2" height="6" rx=".5" fill="currentColor"/>
+    </symbol>
+    <symbol id="stale" viewBox="0 0 18 18">
+      <path d="M2.5 12L12.5 7" stroke="currentColor" stroke-width="4" opacity=".28"/>
+      <path d="M2.5 12L10.3 8.1" stroke="currentColor" stroke-width="4" opacity=".45"/>
+      <path d="M1 12.75L2.875 11.8125" stroke="currentColor" stroke-width="2"/>
+      <path d="M7.5 12L5 17M7.5 12L10 17" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      <circle cx="15" cy="4" r="1.5" fill="none" stroke="currentColor" stroke-width="1" opacity=".45"/>
+    </symbol>
+    <symbol id="off" viewBox="0 0 18 18">
+      <path d="M2.5 12L12.5 7" stroke="currentColor" stroke-width="4" opacity=".28"/>
+      <path d="M1 12.75L2.875 11.8125" stroke="currentColor" stroke-width="2"/>
+      <path d="M7.5 12L5 17M7.5 12L10 17" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+    </symbol>
+  </defs>
+</svg>
+
+<div class="wrap">
+  <header class="mast">
+    <a class="brand" href="#top"><svg><use href="#mark"/></svg>Observatory</a>
+    <nav aria-label="Page"><a class="hide" href="#menubar">Menu bar</a><a class="hide" href="#dashboard">Dashboard</a><a class="hide" href="#local">Privacy</a><a class="hide" href="#install">Install</a><a href="./demo/">Demo</a><a href="https://github.com/ScribleSean/observatory">GitHub</a></nav>
+  </header>
+  <div class="dateline"><span class="hide">For Claude Code and Codex, on a Mac or a Windows PC</span><span><b>Sample data</b> on this page, read Thu 11:36 AM</span></div>
+
+  <section class="hero" id="top">
+    <p class="eyebrow" id="eyebrow">{{EYEBROW}}</p>
+    <h1 id="headline" aria-live="polite">{{H1}}</h1>
+    <div class="under">
+      <p>Observatory is a menu bar app and a local dashboard. It shows where your Claude Code and Codex usage went, what it shipped, and when each plan limit runs out at your current pace.</p>
+      <div class="cta">
+        <a class="btn primary" href="./demo/">See the live demo</a>
+        <a class="btn" href="https://github.com/ScribleSean/observatory"><svg aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>View on GitHub</a>
+      </div>
+    </div>
+
+    <figure class="chart" id="chart">
+      <figcaption class="chead">
+        <div class="readout"><span id="rmark">{{RMARK}}</span><b id="rpct">{{RPCT}}</b><span class="rw"><span><b id="rname">{{RNAME}}</b>, percent used</span><span id="rwhen">{{RWHEN}}</span></span></div>
+        <div class="mid"><span class="seg" role="group" aria-label="Limit shown"><button type="button" data-s="all" aria-pressed="true">All models</button><button type="button" data-s="fable" aria-pressed="false">Fable</button></span></div>
+        <div class="key"><span><i></i>Hourly readings</span><span><i class="proj"></i>At this pace</span><span><i class="even"></i>Even pace</span></div>
+      </figcaption>
+      <div class="slider" id="slider" role="slider" tabindex="0" aria-label="Moment in the week" aria-valuemin="0" aria-valuemax="138.6" aria-valuenow="{{VNOW}}" aria-valuetext="{{VTEXT}}">
+        <svg class="burn dk" viewBox="0 0 1000 470" aria-hidden="true">{{SVG_DK}}</svg>
+        <svg class="burn ph" viewBox="0 0 600 570" aria-hidden="true">{{SVG_PH}}</svg>
+      </div>
+      <div class="csub"><span>The week from Fri 5 PM to the reset, one reading an hour. The pace is the last day of readings.</span><span class="hint">Drag or hover to see any hour. Arrow keys step an hour, Shift steps a day.</span></div>
+    </figure>
+  </section>
+
+  <section class="sec" id="menubar">
+    <div class="sech"><h2>In the menu bar</h2><span class="aside">Mac menu bar, Windows tray</span></div>
+    <div class="mb">
+      <div>
+        <p>The icon is a telescope whose tube fills for the share of the Claude weekly limit used. The percent sits beside it, with each model's own weekly percent stacked next to it.</p>
+        <p>Click it for the panel. It leads with the limit closest to running out, here Fable, then shows what is running now, with Open dashboard and Refresh.</p>
+        <ul class="states" aria-label="What the star shows">
+          <li><svg aria-hidden="true"><use href="#mark"/></svg><span>Dot: the limit lasts to the reset</span><span></span></li>
+          <li class="on"><svg aria-hidden="true"><use href="#over"/></svg><span>Bar: it runs out before the reset</span><em>Shown here</em></li>
+          <li><svg aria-hidden="true"><use href="#stale"/></svg><span>Hollow dot: the last reading is old</span><span></span></li>
+          <li><svg aria-hidden="true"><use href="#off"/></svg><span>No star: off</span><span></span></li>
+        </ul>
+      </div>
+      <div class="exhibit" role="img" aria-label="A recreation of the menu bar and the Observatory panel at Thu 11:36 AM: week 78 percent used, Fable 88 percent, Fable may run out Thu 9 PM">
+        <div class="exh">Menu bar and panel, Thu 11:36 AM</div>
+        <div class="menubar"><span class="obs"><svg><use href="#over"/></svg><b>78%</b><span class="stack"><i>Fable</i><i>88%</i></span></span><span>Thu 11:36 AM</span></div>
+        <div class="panel">
+          <div class="pn-cols">
+            <div><div class="pn-l">WEEK</div><div class="pn-big">78<small>%</small></div><div class="meter"><i style="width:78%"></i></div></div>
+            <div><div class="pn-l">FABLE</div><div class="pn-big">88<small>%</small></div><div class="meter"><i style="width:88%"></i></div></div>
+          </div>
+          <div class="pn-sub"><span>78% of the week used</span><span>Resets Fri 5 PM</span></div>
+          <div class="pn-say">Fable may run out <em>Thu 9 PM</em>.</div>
+          <div class="pn-hr"></div>
+          <div class="pn-eng"><span><span class="dotc"></span>Codex weekly</span><div class="meter codex"><i style="width:41%"></i></div><span class="mono r">41%</span></div>
+          <div class="pn-hr"></div>
+          <div class="pn-row"><span class="m" style="font-weight:600">Running now</span><span class="m">2 sessions</span></div>
+          <div class="pn-row" style="margin-top:6px"><span>[Builder] Lantern<span class="chip">Studio</span></span><span class="mono">1.4% per hour</span></div>
+          <div class="pn-hr"></div>
+          <div class="pn-foot"><span class="pbtn">Open dashboard</span><span class="pbtn" aria-label="Refresh">&#8635;</span><span class="m">Updated Thu 11:36 AM</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="dashboard">
+    <div class="sech"><h2>What the spend shipped</h2><a class="aside" href="./demo/">Open the live demo</a></div>
+    <p class="lead2">The dashboard has seven views: Overview, Sessions, Limits, Tokens, Screen time, Drift and Settings. A scope bar picks the computers and the period, every headline number is compared with the same days of the previous period, and each one opens into its parts.</p>
+    <div class="win" role="img" aria-label="A recreation of the dashboard Overview and Sessions for this week">
+      <div class="tb"><span class="b"><svg><use href="#mark"/></svg>Observatory</span><span class="tabs"><span class="on">Overview</span><span>Sessions</span><span>Limits</span><span>Tokens</span><span>Screen time</span><span>Drift</span><span>Settings</span></span></div>
+      <div class="scope"><span class="pill on">Studio</span><span class="pill on">Tower</span><span class="sep"></span><span class="pill on">This week</span></div>
+      <div class="heads">
+        <div><b>$412</b><span>Spend at API prices</span><em>Up 12% on last week</em></div>
+        <div><b>14</b><span>Commits on main</span><em>Up 4</em></div>
+        <div><b>3</b><span>Branches merged</span><em>Same</em></div>
+        <div><b>$29</b><span>Per landed change</span><em>Down $7</em></div>
+        <div><b>$74</b><span>Spend with no commits</span><em>18% of spend</em></div>
+      </div>
+      <table class="sess">
+        <thead><tr><th>Session</th><th class="hm">Computer</th><th class="hm">Models</th><th class="r">Spend</th><th class="r">On main</th><th class="r">Per landed</th></tr></thead>
+        <tbody>
+          <tr><td>[Builder] Lantern</td><td class="hm">Studio</td><td class="hm">Opus, Haiku</td><td class="r n">$96</td><td class="r n ship">4</td><td class="r n">$24</td></tr>
+          <tr><td>[Reviewer] Garden checks</td><td class="hm">Tower</td><td class="hm">Fable</td><td class="r n">$58</td><td class="r n ship">3</td><td class="r n">$19</td></tr>
+          <tr><td>[Research] Parser options</td><td class="hm">Studio</td><td class="hm">Opus</td><td class="r n">$44</td><td class="r none">0</td><td class="r none">none</td></tr>
+          <tr><td>Headless runs (9)</td><td class="hm">Tower</td><td class="hm">Codex</td><td class="r n">$31</td><td class="r n ship">2</td><td class="r n">$16</td></tr>
+          <tr><td>14 other sessions</td><td class="hm">Both</td><td class="hm">Mixed</td><td class="r n">$183</td><td class="r n ship">5</td><td class="r n">$37</td></tr>
+        </tbody>
+        <tfoot><tr><td>This week</td><td class="hm"></td><td class="hm"></td><td class="r n">$412</td><td class="r n">14</td><td class="r n">$29</td></tr></tfoot>
+      </table>
+      <div class="winfoot">By computer: Studio <b>$251</b>, Tower <b>$161</b>. A sum across computers is labeled "not deduplicated". Spend is an estimate at public API prices, not a bill.</div>
+    </div>
+  </section>
+
+  <section class="sec" id="local">
+    <div class="sech"><h2>Your computers, nothing hosted</h2></div>
+    <div class="two">
+      <div>
+        <h3>Two computers, one view</h3>
+        <p>A Mac and a Windows PC share one view over your own SSH connection. Limits are not added across computers. A Linux computer can collect too.</p>
+        <div class="pcs">
+          <div><b>Studio</b><span>Mac</span><span class="v">Read Thu 11:36 AM</span></div>
+          <div><b>Tower</b><span>Windows</span><span class="v">Read Thu 11:35 AM</span></div>
+        </div>
+        <p>A value that could not be read shows as Unknown, not zero. If Tower had no screen time source running, its screen time would read Unknown.</p>
+      </div>
+      <div>
+        <h3>Kept on your computer</h3>
+        <ul class="keep">
+          <li>No account, no hosted service and no telemetry.</li>
+          <li>Nothing in it calls a model.</li>
+          <li>The dashboard listens on 127.0.0.1 only and accepts only GET and HEAD requests.</li>
+          <li>It only watches. It does not start, stop or answer an agent.</li>
+          <li>Fonts are bundled, so the dashboard loads nothing from the network.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <div class="sech"><h2>What it reads, and what it keeps</h2><span class="aside">Every five minutes</span></div>
+    <table class="reads">
+      <thead><tr><th>Source</th><th>Read from</th><th>Kept</th></tr></thead>
+      <tbody>
+        <tr><td>Limits</td><td>The Claude Code and Codex clients, with your existing sign-in</td><td>Percent left and reset time per window</td></tr>
+        <tr><td>Claude Code</td><td><code>~/.claude/projects</code></td><td>Tokens per day, hour and model, and per session its title, times, models, subagent counts and the repositories it wrote to</td></tr>
+        <tr><td>Codex</td><td><code>~/.codex</code></td><td>Tokens per day and model, and the same per-session facts where Codex records them</td></tr>
+        <tr><td>Commits</td><td>The local git repositories a session wrote to</td><td>Commit counts per session and whether they reached the default branch (estimated)</td></tr>
+        <tr><td>Screen time</td><td>ActivityWatch on 127.0.0.1, if you run it</td><td>Seconds per app and category</td></tr>
+      </tbody>
+    </table>
+    <p class="tnote">Snapshots hold no prompts, responses, commands, window titles, paths or credentials. Set <code>"sessions": { "titles": false }</code> to keep a short hash instead of session titles.</p>
+  </section>
+
+  <section class="sec" id="install">
+    <div class="sech"><h2>Install</h2><span class="aside">Two commands</span></div>
+    <div class="install">
+      <p>Setup writes a settings file, builds the dashboard and the menu bar app inside the folder, and starts it now and at login. Click the telescope, then Open dashboard.</p>
+      <div>
+        <div class="cmds">
+          <div class="cmd"><span class="no">1</span><div class="sc"><pre tabindex="0" aria-label="Clone command">git clone https://github.com/ScribleSean/observatory</pre></div><button class="copy" type="button" aria-label="Copy the clone command">Copy</button></div>
+          <div class="cmd"><span class="no">2</span><div class="sc"><pre tabindex="0" aria-label="Setup command">cd observatory &amp;&amp; npm run setup</pre></div><button class="copy" type="button" aria-label="Copy the setup command">Copy</button></div>
+        </div>
+        <p class="fine">Needs Node.js 22.15 or later on a Mac (also run <code>xcode-select --install</code>), or 22.17 or later on Windows. See what setup will do first with <code>npm run setup -- --dry-run</code>.</p>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <span>Observatory &middot; MIT license</span>
+    <span><a href="./demo/">Live demo</a> &middot; <a href="https://github.com/ScribleSean/observatory">GitHub</a></span>
+  </footer>
+</div>
+<script>
+var R={{READINGS}};
+{{CHART}}
+(function(){
+  var C=ObsChart,key='all',home=C.NOW,shown=C.NOW;
+  var $=function(id){return document.getElementById(id);};
+  var slider=$('slider'),dk=slider.querySelector('svg.dk'),ph=slider.querySelector('svg.ph');
+  function h1(s){return s.f.status==='early'?s.name+': Too early to forecast.':s.lead+(s.at?' <em>'+s.at+'</em>':'')+'.';}
+  function draw(t){
+    shown=t;var s=C.state(R,key,t);
+    $('eyebrow').textContent=s.isNow?'The forecast, Thu 11:36 AM':'The forecast at '+s.when;
+    $('headline').innerHTML=h1(s);
+    $('rmark').innerHTML=C.mark(s.used,s.star);$('rpct').textContent=s.used+'%';
+    $('rname').textContent=key==='all'?'Claude weekly':'Fable weekly';$('rwhen').textContent=s.isNow?'Thu 11:36 AM, now':s.when;
+    dk.innerHTML=C.svg(C.G.dk,R,key,t);ph.innerHTML=C.svg(C.G.ph,R,key,t);
+    slider.setAttribute('aria-valuenow',String(t));slider.setAttribute('aria-valuetext',s.valuetext);
+  }
+  function snap(h){if(h>=C.NOW-0.3)return C.NOW;return Math.max(0,Math.min(138,Math.round(h)));}
+  function fromEvent(e){var svg=getComputedStyle(dk).display==='none'?ph:dk,r=svg.getBoundingClientRect();return snap((e.clientX-r.left)/r.width*168);}
+  var dragging=false;
+  slider.addEventListener('pointermove',function(e){var t=fromEvent(e);if(dragging)home=t;draw(t);});
+  slider.addEventListener('pointerdown',function(e){dragging=true;home=fromEvent(e);slider.setPointerCapture(e.pointerId);draw(home);});
+  slider.addEventListener('pointerup',function(){dragging=false;});
+  slider.addEventListener('pointerleave',function(){if(!dragging)draw(home);});
+  slider.addEventListener('keydown',function(e){
+    var t=shown,step=e.shiftKey?24:1;
+    if(e.key==='ArrowRight'||e.key==='ArrowUp')t=t===C.NOW?t:snap(t+step);
+    else if(e.key==='ArrowLeft'||e.key==='ArrowDown')t=t===C.NOW?snap(Math.floor(t)-(step-1)):snap(t-step);
+    else if(e.key==='Home')t=0;else if(e.key==='End')t=C.NOW;else return;
+    e.preventDefault();home=t;draw(t);
+  });
+  document.querySelectorAll('.seg button').forEach(function(b){b.addEventListener('click',function(){
+    key=b.getAttribute('data-s');document.querySelectorAll('.seg button').forEach(function(o){o.setAttribute('aria-pressed',String(o===b));});draw(shown);
+  });});
+  var at=new URLSearchParams(location.search).get('at'),m=at&&/^(fri|sat|sun|mon|tue|wed|thu)(\d{1,2})$/.exec(at);
+  if(m){var d=['fri','sat','sun','mon','tue','wed','thu'].indexOf(m[1]),hr=+m[2];if(d===0&&hr<17)d=7;home=snap(d*24+hr-17);draw(home);}
+  document.querySelectorAll('.copy').forEach(function(b){b.addEventListener('click',function(){
+    var t=b.parentNode.querySelector('pre').textContent;
+    if(navigator.clipboard)navigator.clipboard.writeText(t).then(function(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy';},1500);});
+  });});
+})();
+</script>
+</body>
+</html>

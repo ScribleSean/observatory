@@ -8,7 +8,7 @@ A menu bar app and local dashboard that shows where your Claude Code and Codex u
 
 It reads records your tools already keep on your computer. It has no account, no hosted service and no telemetry, and nothing in it calls a model. It only watches: it does not start, stop or answer an agent, and it does not change the tools it reads. It runs on a Mac, a Windows PC, a Linux computer or any mix of them.
 
-Try the dashboard with fictional data: [observatory.arackal.org](https://observatory.arackal.org/).
+See it at [observatory.arackal.org](https://observatory.arackal.org/), or try the dashboard with fictional data in the [live demo](https://observatory.arackal.org/demo/).
 
 ## What you see
 
