@@ -16,10 +16,14 @@ const ALLOWED_FILE=/^(index\.html|og\.png|fonts\/geist-[\w-]+\.woff2|demo\/(inde
 const PAGES=['index.html','demo/index.html'];
 // A root-relative or protocol-relative path in an attribute, a srcset or CSS: each breaks under a subpath.
 const ABSOLUTE=/(?:\b(?:src|href|srcset|action|poster)\s*=\s*["']?\s*|url\(\s*["']?)\//i;
+// The landing page loads nothing at run time: no fetch, no request object and no resource from another host. It works
+// opened from a file, and a link out is only an <a href>.
+const LANDING_LOADS=[/\bfetch\s*\(/,/XMLHttpRequest/,/\bimport\s*\(/,/\bEventSource\b/,/\bWebSocket\b/,/\bsendBeacon\b/,
+  /\b(?:src|srcset|action|poster)\s*=\s*["']?\s*(?:https?:)?\/\//i,/url\(\s*["']?\s*(?:https?:)?\/\//i,/<link\b[^>]*\brel=["']?(?:stylesheet|preload|modulepreload|prefetch|preconnect|dns-prefetch)/i];
 // Where the demo is published, for the link preview that chat apps and social sites draw.
 export const DEMO_URL='https://observatory.arackal.org/';
 export const DEMO_DESCRIPTION='A dashboard that shows where your Claude Code and Codex usage went, what it shipped, and when each plan limit runs out.';
-export const LANDING_DESCRIPTION='A menu bar app and local dashboard that shows where your Claude Code and Codex usage went, what it shipped, and when each plan limit runs out at your current pace.';
+export const LANDING_DESCRIPTION='A menu bar app and local dashboard that shows how much of each Claude Code and Codex plan limit is left, when it may run out, and what your agents shipped.';
 const IMAGE_ALT='The Observatory overview: a week of spend by day beside the commits that reached main.';
 
 // A page's link preview tags (Open Graph and X), placed just before </head>. Both pages share the one image.
@@ -58,6 +62,8 @@ export async function checkDemo(dir,{patterns=forbidden()}={}) {
     if (!html) problems.push(`${page} is missing`);
     if (ABSOLUTE.test(html)) problems.push(`${page} uses an absolute path, which breaks under a subpath`);
   }
+  const landing=files.includes('index.html')?(await readFile(path.join(dir,'index.html'),'utf8')).replace(/<meta [^>]*>/g,''):'';
+  for (const pattern of LANDING_LOADS) if (pattern.test(landing)) problems.push(`index.html loads something at run time: ${pattern}`);
   let data=null;
   try {data=JSON.parse(await readFile(path.join(dir,'demo','local','combined.json'),'utf8'));} catch {problems.push('demo/local/combined.json is missing or not JSON');}
   if (data) {
@@ -74,7 +80,6 @@ if (process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta
   const demoDir=path.join(out,'demo');
   await cp(path.join(ROOT,'dist','dashboard'),demoDir,{recursive:true});
   await cp(path.join(ROOT,'public','og.png'),path.join(out,'og.png'));
-  await writeFile(path.join(out,'index.html'),withLinkPreview(renderLanding(),{description:LANDING_DESCRIPTION}));
   await mkdir(path.join(out,'fonts'));
   for (const [pkg,font] of LANDING_FONTS) await cp(path.join(ROOT,'node_modules','@fontsource',pkg,'files',font),path.join(out,'fonts',font));
   const page=path.join(demoDir,'index.html');
@@ -84,6 +89,8 @@ if (process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta
   execFileSync(process.execPath,[path.join(ROOT,'scripts','preview.mjs')],{env:{...process.env,PREVIEW_OUT:file},stdio:'ignore'});
   const demo={demo:true,...JSON.parse(await readFile(file,'utf8'))};
   await writeFile(file,JSON.stringify(demo));
+  // The landing page is filled from this same file, so its numbers are the demo's.
+  await writeFile(path.join(out,'index.html'),withLinkPreview(renderLanding(demo),{description:LANDING_DESCRIPTION}));
   await writeFile(path.join(demoDir,'local','summary.json'),JSON.stringify(summaryOf(demo)));
   // The dashboard also asks for saved views; the demo has none, and an empty list saves a 404 on every load.
   await writeFile(path.join(demoDir,'local','views.json'),JSON.stringify({schema:VIEWS_SCHEMA,views:[]}));
