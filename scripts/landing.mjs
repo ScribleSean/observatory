@@ -48,7 +48,9 @@ export function renderLanding() {
   const lead=now[key], fable=now.fable;
   const when=chart.label(chart.NOW);
   const escape=text=>text.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
-  const headline=state=>state.at?`${state.lead} <em>${state.at}</em>${state.tail?` ${state.tail}`:''}.`:`${state.lead}.`;
+  // A time keeps its number and its AM or PM on one line.
+  const keep=text=>text.replace(/(\d) (AM|PM)/g,'$1&nbsp;$2');
+  const headline=state=>state.at?`${state.lead} <em>${keep(state.at)}</em>${state.tail?` ${state.tail}`:''}.`:`${state.lead}.`;
   const fill={
     EYEBROW:`The forecast, ${when}`,H1:headline(lead),KEY:key,
     ALL_PRESSED:String(key==='all'),FABLE_PRESSED:String(key==='fable'),
@@ -56,7 +58,7 @@ export function renderLanding() {
     VNOW:String(chart.NOW),VTEXT:escape(lead.valuetext),
     SVG_DK:chart.svg(chart.G.dk,readings,forecasts,key,chart.NOW),SVG_PH:chart.svg(chart.G.ph,readings,forecasts,key,chart.NOW),
     WEEK_PCT:String(now.all.used),FABLE_PCT:String(fable.used),
-    PANEL_SAY:headline(fable),PANEL_TEXT:escape(headline(fable).replace(/<\/?em>/g,'')),
+    PANEL_SAY:headline(fable),PANEL_TEXT:escape(headline(fable).replace(/<\/?em>/g,'').replace(/&nbsp;/g,' ')),
     READINGS:JSON.stringify(readings),FORECASTS:JSON.stringify(forecasts),
     CHART:readFileSync(path.join(SITE,'chart.cjs'),'utf8').replace(/\nif \(typeof module[^\n]*\n?/,'\n'),
   };

@@ -157,5 +157,5 @@ test('the landing page says what the app itself forecasts at every hour of the s
   }
   const html=renderLanding(), now=forecastsFor(readings.fable).at(-1);
   assert.equal(now.s,'runs-out','the sample moment has a limit running out, so the hero shows a run-out');
-  assert.ok(html.includes(`<h1 id="headline">Fable${now.l} <em>${now.w}</em>`),'and the hero says it in the app\'s words');
+  assert.ok(html.includes(`<h1 id="headline">Fable${now.l} <em>${now.w.replace(/(\d) (AM|PM)/g,'$1&nbsp;$2')}</em>`),'and the hero says it in the app\'s words');
 });
