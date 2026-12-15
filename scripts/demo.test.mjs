@@ -20,7 +20,7 @@ async function demoFolder({html='<script type="module" src="./assets/index-a1.js
   for (const folder of ['fonts','demo/assets','demo/local']) await mkdir(path.join(dir,folder),{recursive:true});
   const files={'index.html':landing,'fonts/geist-sans-latin-400-normal.woff2':'font','demo/index.html':html,
     'demo/assets/index-a1.js':'fetch("./local/combined.json")','demo/local/combined.json':JSON.stringify(data),...extra};
-  for (const [file,text] of Object.entries(files)) await writeFile(path.join(dir,file),text);
+  for (const [file,text] of Object.entries(files)) {await mkdir(path.dirname(path.join(dir,file)),{recursive:true});await writeFile(path.join(dir,file),text);}
   return dir;
 }
 

@@ -487,8 +487,10 @@ var R={{READINGS}};
   var at=new URLSearchParams(location.search).get('at'),m=at&&/^(fri|sat|sun|mon|tue|wed|thu)(\d{1,2})$/.exec(at);
   if(m){var d=['fri','sat','sun','mon','tue','wed','thu'].indexOf(m[1]),hr=+m[2];if(d===0&&hr<17)d=7;home=snap(d*24+hr-17);draw(home);}
   document.querySelectorAll('.copy').forEach(function(b){b.addEventListener('click',function(){
-    var t=b.parentNode.querySelector('pre').textContent;
-    if(navigator.clipboard)navigator.clipboard.writeText(t).then(function(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy';},1500);});
+    var pre=b.parentNode.querySelector('pre');
+    function pick(){var r=document.createRange();r.selectNodeContents(pre);var s=getSelection();s.removeAllRanges();s.addRange(r);b.textContent='Selected';setTimeout(function(){b.textContent='Copy';},1500);}
+    if(!navigator.clipboard){pick();return;}
+    navigator.clipboard.writeText(pre.textContent).then(function(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy';},1500);},pick);
   });});
 })();
 </script>
