@@ -93,3 +93,39 @@ test('/local/views.json lists only saved views that pass the check, and stays GE
 test('/local/views.json is an empty list when nothing was saved',()=>withFolder(folder=>serve(folder,async request=>{
   assert.deepEqual(JSON.parse((await request('/local/views.json')).body).views,[]);
 })));
+
+// Open dashboard once opened a page that said only "Not found": the app had been set up from a folder whose build was
+// later removed, and its server kept the port. Without the build the page now says what to run, with a status the apps
+// do not open, and both apps open the page only once it answers 200.
+test('without a built dashboard the page says how to build it and is never a 200',()=>withFolder(async folder=>{
+  const {missingBuild}=await import('../serve-local.mjs');
+  await mkdir(path.join(folder,'repo','dist','dashboard'),{recursive:true});
+  const assets=path.join(folder,'repo','dist','dashboard');
+  assert.match(missingBuild(assets),/^The dashboard is not built in .+\. Run npm run setup again in .+repo\.$/);
+  await writeFile(path.join(assets,'index.html'),'<html>dashboard</html>');
+  assert.equal(missingBuild(assets),null);
+  await mkdir(path.join(folder,'data','public','local'),{recursive:true});
+  const server=createLocalServer({assets:path.join(folder,'gone'),dataFolder:path.join(folder,'data')});
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const port=server.address().port;
+  try {
+    for(const method of ['GET','HEAD']) {
+      const response=await fetch(`http://127.0.0.1:${port}/`,{method});
+      assert.equal(response.status,503,method);
+      if(method==='GET')assert.match(await response.text(),/Run npm run setup again/);
+    }
+  } finally {await new Promise(resolve=>server.close(resolve));}
+}));
+
+test('the Mac app opens the dashboard only once it answers 200, and says what to do when it cannot',async()=>{
+  const {readFile}=await import('node:fs/promises');
+  const swift=await readFile(new URL('../glance/mac/Glance.swift',import.meta.url),'utf8');
+  const open=swift.slice(swift.indexOf('func openDashboard()'),swift.indexOf('func reachable('));
+  assert.match(open,/appendingPathComponent\("dist\/dashboard\/index\.html"\)/,'checks the build before starting a server');
+  // Every NSWorkspace open sits behind a reachable() answer of 200, never behind a fixed wait.
+  assert.equal((open.match(/NSWorkspace\.shared\.open\(url\)/g) ?? []).length,2);
+  assert.equal((open.match(/if up \{ NSWorkspace\.shared\.open\(url\); return \}/g) ?? []).length,2);
+  assert.doesNotMatch(open,/asyncAfter\(deadline: \.now\(\) \+ 1\) \{ NSWorkspace/);
+  assert.match(open,/dashboardProblem\(/);
+  assert.match(swift,/let up = \(response as\? HTTPURLResponse\)\?\.statusCode == 200/);
+});

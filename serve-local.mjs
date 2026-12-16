@@ -58,6 +58,12 @@ export function createLocalServer({assets=path.join(here,'dist/dashboard'),dataF
       } else {
         const requested=decodeURIComponent(url.pathname);
         const entry=requested==='/' || requested==='/index.html';
+        const problem=entry?missingBuild(assets):null;
+        if(problem) {
+          res.setHeader('Content-Type','text/plain; charset=utf-8');
+          res.writeHead(503);
+          return res.end(req.method==='HEAD'?undefined:problem);
+        }
         if((!entry && !requested.startsWith('/assets/')) || requested.includes('\\') || requested.split('/').includes('..') ||
           path.extname(requested)==='.json')throw Error('Unavailable route');
         const root=await realpath(assets);
@@ -78,6 +84,14 @@ export function createLocalServer({assets=path.join(here,'dist/dashboard'),dataF
       res.end('Not found');
     }
   });
+}
+
+// Why this server cannot show the dashboard, or null when it can. The app was once set up from a folder whose build
+// was later removed. Its server kept the port and answered every page with Not found, and Open dashboard opened that.
+// Now the page answers 503 with this text, and the apps open the page only once it answers 200.
+export function missingBuild(assets=path.join(here,'dist/dashboard')) {
+  try {if(statSync(path.join(assets,'index.html')).isFile())return null;} catch {}
+  return `The dashboard is not built in ${assets}. Run npm run setup again in ${path.resolve(assets,'..','..')}.`;
 }
 
 // With --with-parent the server lives only as long as the app that started it.
@@ -111,6 +125,8 @@ export function watchBuild(file,{intervalMs=2000,exit=()=>process.exit(0)}={}) {
 }
 
 if(process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
+  const problem=missingBuild();
+  if(problem)console.error(problem);
   if(process.argv.includes('--with-parent'))watchParent(process.ppid,{intervalMs:Number(process.env.OBSERVATORY_PARENT_CHECK_MS) || 2000});
   watchBuild(path.join(here,'dist/dashboard','index.html'));
   const config=await loadConfig();
