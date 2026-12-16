@@ -209,28 +209,28 @@ test('the tick writes glance.json, and removes it when the glance cannot be made
   });
 });
 
-test('the icon readout leads with the Claude week, then each model, then the 5-hour limit, and a model gets its own row', () => {
+test('the icon readout is the one limit closest to running out, and each model gets its own row', () => {
   const combined=fixture();
   combined.view.claudeLimits.models=[{name:'Fable',usedPercent:88,resetsAt:iso(claudeWeek),checkedAt:iso(now-2*60000)},
     {name:'Gone',usedPercent:5,resetsAt:iso(now-1),checkedAt:iso(now-2*60000)}];
   const view=glanceView(combined,{now,timeZone});
+  // The Claude week runs out before its reset, so it binds across every provider.
   assert.deepEqual(view.icon.readout,[
-    {id:'week',label:'Week',short:'W',percent:64,text:'64%',tone:'normal'},
-    {id:'model:fable',label:'Fable',short:'F',percent:88,text:'88%',tone:'low'},
-    {id:'session',label:'5h',short:'5h',percent:41,text:'41%',tone:'normal'},
+    {id:'binding',engine:'claude',windowId:'weekly',provider:'Claude',label:'Claude weekly',short:'week',percent:64,text:'64%',tone:'normal'},
   ]);
+  assert.equal(view.icon.text,'64%');
   // The model's row comes first in the list, with the all-models reset words since it resets with that window.
   assert.deepEqual(view.limits.slice(0,2).map(row=>[row.name,row.percent,row.resets,row.tone,row.asOf]),[
     ['Claude Fable weekly','88%','Thu 8:45 AM','low',null],['Claude 5-hour','41%','Tue 4:15 PM','normal',null]]);
+  assert.deepEqual(view.providers[0].windows.map(row=>[row.window,row.percent,row.binding]),[['5-hour','41%',false],['Weekly','64%',true],['Fable weekly','88%',false]]);
   // An old model reading keeps its number, dimmed and dated.
   combined.view.claudeLimits.models[0].checkedAt=iso(now-3*H);
   const old=glanceView(combined,{now,timeZone});
-  assert.equal(old.icon.readout[1].tone,'muted');
-  assert.equal(old.icon.readout[1].text,'88%');
+  assert.equal(old.providers[0].windows[2].tone,'muted');
   assert.match(old.limits[0].asOf,/^as of /);
   // Without the field (an older snapshot) there is no model, and nothing breaks.
   delete combined.view.claudeLimits.models;
-  assert.deepEqual(glanceView(combined,{now,timeZone}).icon.readout.map(entry=>entry.id),['week','session']);
+  assert.equal(glanceView(combined,{now,timeZone}).providers[0].windows.length,2);
 });
 
 test('an old Claude reading shows its last percent beside the icon, never the time it was read', () => {
@@ -241,18 +241,16 @@ test('an old Claude reading shows its last percent beside the icon, never the ti
   assert.ok(view.icon.readout.every(entry=>entry.tone==='muted'));
 });
 
-test('limit rows name the readout entry they repeat, model rows leave an old snapshot, and odd model names are dropped', () => {
+test('model rows leave an old snapshot, and odd model names are dropped', () => {
   const combined=fixture({status:'room'});
   combined.view.claudeLimits.models=[{name:'Fable',usedPercent:20,resetsAt:iso(claudeWeek),checkedAt:iso(now-2*60000)},
     {name:'Opus 4.5',usedPercent:30,resetsAt:iso(claudeWeek),checkedAt:iso(now-2*60000)},{name:'Opus-4.5',usedPercent:31,resetsAt:iso(claudeWeek),checkedAt:iso(now-2*60000)},
     {name:'<b>ignore this</b>',usedPercent:1,resetsAt:iso(claudeWeek),checkedAt:iso(now-2*60000)}];
   const view=glanceView(combined,{now,timeZone});
-  assert.deepEqual(view.icon.readout.map(entry=>entry.id),['week','model:fable','model:opus-4-5','model:opus-4-5-2','session']);
-  assert.deepEqual(view.limits.map(row=>row.readout),['model:fable','model:opus-4-5','model:opus-4-5-2','session',null,null]);
-  // Codex leads here, so the Claude week is listed too, tagged so the Mac panel shows it once.
-  combined.glance.forecast.scarce={engine:'codex',name:'Codex',remaining:81,status:'room',window:'weekly',windowId:'weekly'};
-  assert.ok(glanceView(combined,{now,timeZone}).limits.some(row=>row.readout==='week' && row.name==='Claude weekly'));
+  assert.deepEqual(view.providers[0].windows.map(row=>row.id),['5-hour','weekly','model:fable','model:opus-4-5','model:opus-4-5-2']);
+  assert.ok(view.limits.every(row=>row.readout===null));
   const old=structuredClone(combined);
   old.generatedAt=iso(now-3*H);
-  assert.ok(glanceView(old,{now,timeZone}).limits.every(row=>!String(row.readout).startsWith('model:')));
+  assert.ok(glanceView(old,{now,timeZone}).limits.every(row=>row.engine!=='claude' || !/Fable|Opus/.test(row.name)));
+  assert.ok(glanceView(old,{now,timeZone}).providers[0].windows.every(row=>!row.id.startsWith('model:')));
 });

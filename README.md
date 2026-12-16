@@ -12,7 +12,7 @@ See it at [observatory.arackal.org](https://observatory.arackal.org/), or try th
 
 ## What you see
 
-The menu bar icon (a tray icon on Windows) is a telescope whose tube fills for the share of the Claude weekly limit used. The star shows the pace: a dot when the limit lasts until the reset, a bar when it runs out first, a hollow dot when the last reading is old. Its panel shows the scarcer limit, what is running now and the top flag, with **Open dashboard** and **Refresh**.
+The menu bar icon (a tray icon on Windows) is a telescope whose tube fills for the share used of the one limit closest to running out at your current pace, across every provider. On a Mac its percent sits beside it with the provider and window, such as "40% Claude 5h". The star shows the pace: a dot when the limit lasts until the reset, a bar when it runs out first, a hollow dot when the last reading is old. On a Mac its panel lists Claude, Codex, Grok and Gemini with every window each one has (5-hour, weekly and each model's weekly limit) and marks the window that runs out first. A provider whose limits Observatory does not read says so. The panel also shows what is running now and the top flag, with **Open dashboard** and **Refresh**.
 
 The dashboard has seven views: Overview, Sessions, Limits, Tokens, Screen time, Drift and Settings. A scope bar picks the computers and the period (day, week, month, year or all). Every headline number opens into its parts, and the address keeps the scope, so you can bookmark a view. The Ask field and pinned questions, such as "Will the week last?", rearrange the same blocks.
 

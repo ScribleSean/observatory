@@ -11,7 +11,7 @@ import { summaryOf } from '../lib/summary.mjs';
 import { weekView } from '../lib/view-week.mjs';
 import { glanceView } from '../lib/glance-view.mjs';
 import { agentStatus } from '../lib/agent-status.mjs';
-import { when, between } from '../lib/forecast.mjs';
+import { when, between, bindingWindow } from '../lib/forecast.mjs';
 import { buildLimits, buildOverview, resolveBlock } from '../lib/view-r2.mjs';
 import { defaultScope } from '../lib/scope.mjs';
 import { ownSnapshot } from './helpers.mjs';
@@ -137,9 +137,11 @@ function agree(combined) {
     assert.deepEqual([own.forecast.phrase, own.forecast.runsOutAt, own.forecast.resetsLabel, own.forecast.headline],
       [window.phrase, window.runoutAt, window.resets, window.headline], `status ${name}`);
   }
-  // The menu bar and tray icon: the Limits meter's percent used, and over pace exactly when the stored weekly forecast
-  // runs out or is out before the reset.
-  const weeklyMeter = limits.engines.find(engine => engine.engine === 'claude').windows.find(row => row.windowId === 'seven_day');
+  // The menu bar and tray icon follow the binding window across every engine: the Limits meter's percent used, and over
+  // pace exactly when that window's stored forecast runs out or is out before the reset.
+  const iconLead = glance.icon.readout[0];
+  assert.equal(iconLead.windowId, bindingWindow(stored.windows).windowId, 'the icon follows the binding window');
+  const weeklyMeter = limits.engines.find(engine => engine.engine === iconLead.engine).windows.find(row => row.windowId === iconLead.windowId);
   assert.equal(glance.icon.fraction, Math.round(100 - weeklyMeter.remaining) / 100, 'icon ring');
   const verdict = weeklyMeter.forecast?.status;
   // A window too new to forecast is never over pace.
@@ -226,7 +228,7 @@ test('regression: a weekly window under an hour old reads "Too early to forecast
   assert.equal(status.engines.claude.windows.weekly.forecast.phrase, early);
   // The menu bar and tray icon: the dot, never the over-pace bar, and its tip says why there is no verdict.
   assert.equal(glance.icon.state, 'on-pace');
-  assert.equal(glance.icon.tip, `3% used. ${early}`);
+  assert.equal(glance.icon.tip, `Claude weekly: 3% used. ${early}`);
   // Status: pace early, and the default cap, never a cut.
   assert.equal(status.engines.claude.windows.weekly.pace, 'early');
   assert.equal(status.engines.claude.pace, 'early');

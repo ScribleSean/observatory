@@ -140,6 +140,9 @@ test('with the Codex limits off, Codex is on no surface, even with a computer th
   // With the limits off the computer that is on still carries the limit and its history, and none of it shows.
   assert.equal(hidden.snapshots.Windows.quota.status, 'ok', 'the computer that is on carries a Codex limit');
   assert.ok(hidden.snapshots.Mac.limitHistory[0].points.some(point => point.p === 'codex'), 'and a copy of the Codex history');
+  // The one exception: the Mac panel lists every provider, and says in one phrase that the Codex limits are off.
+  assert.deepEqual(without.glance.providers.find(provider => provider.engine === 'codex'), { engine: 'codex', name: 'Codex', note: 'Off in settings', binding: null, windows: [] });
+  without.glance = { ...without.glance, providers: without.glance.providers.filter(provider => provider.engine !== 'codex') };
   for (const [name, part] of Object.entries(without)) assert.doesNotMatch(JSON.stringify(part), /codex|no plan/i, name);
   assert.ok(without.limitsPage.includes('Claude Code weekly'), 'the Limits page still draws Claude, so the check is not vacuous');
   // Usage follows the computer that made it: with Codex on there, its sessions show, and the hub's own never do.
@@ -413,19 +416,21 @@ test('a Mac hub with Codex off still shows the Codex card for another computer t
   assert.doesNotMatch(JSON.stringify([combined.glance.lines, limitsVM(combined).engines, limitsPage(combined)]), /Codex/);
 });
 
-// The menu bar and tray icon (lib/glance-icon.mjs) against the dashboard's Limits view for the Claude weekly window,
-// read from the view model's own fields: its percent used, whether it dates the reading, and the stored forecast it
+// The menu bar and tray icon (lib/glance-icon.mjs) against the dashboard's Limits view for the window the icon follows
+// (the binding one, else the Claude weekly window), read from the view model's own fields: its percent used, whether it dates the reading, and the stored forecast it
 // shows (current only). Room is on pace, runs-out or out is over pace, and anything else is a pace the dashboard does
 // not state, which the icon shows as stale. No Claude weekly window in the view is off.
 const DAY_CLOCK = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2}:\d\d\s(AM|PM)$/u;
 function iconFromLimits(combined, at = now) {
-  const weekly = limitsVM(combined, at).engines.find(engine => engine.engine === 'claude')?.windows.find(window => window.windowId === 'seven_day');
+  const lead = glanceView(clone(combined), { now: at, timeZone: 'America/New_York' }).icon.readout[0];
+  const [engineId, windowId, label] = lead ? [lead.engine, lead.windowId, lead.label] : ['claude', 'seven_day', 'Claude weekly'];
+  const weekly = limitsVM(combined, at).engines.find(engine => engine.engine === engineId)?.windows.find(window => window.windowId === windowId);
   if (!weekly || weekly.state === 'off' || weekly.state === 'absent') return { state: 'off', fraction: null, text: 'Off', tip: 'Off' };
   const used = weekly.remaining === null ? null : Math.round(100 - weekly.remaining), fraction = used === null ? null : used / 100;
   if (used === null || weekly.state === 'stale' || weekly.asOf) return { state: 'stale', fraction, text: used === null ? DAY_CLOCK : `${used}%`, tip: /^Last read /u };
   const status = weekly.forecastStale ? null : weekly.forecast?.status ?? null;
   const [state, pace] = status === 'room' ? ['on-pace', 'on pace'] : ['runs-out', 'out'].includes(status) ? ['over-pace', 'over pace'] : ['stale', 'pace Unknown'];
-  return { state, fraction, text: `${used}%`, tip: `${used}% used, ${pace}` };
+  return { state, fraction, text: `${used}%`, tip: `${label}: ${used}% used, ${pace}` };
 }
 const iconOf = (combined, at = now) => glanceView(clone(combined), { now: at, timeZone: 'America/New_York' }).icon;
 const edited = (combined, change) => { const copy = clone(combined); change(copy.glance.forecast); return copy; };
@@ -438,7 +443,8 @@ test('the menu bar and tray icon shows the Limits view\'s share used and its pac
     { name: 'an old snapshot', combined: fleet({ weeklyRemaining: 80 }), at: now + 20 * MINUTE, state: 'stale' },
     { name: 'a reading the reset has passed', combined: fleet({ weeklyRemaining: 80 }), at: now + 53 * HOUR, state: 'stale' },
     { name: 'an old forecast over a current reading', combined: edited(fleet({ weeklyRemaining: 80 }), forecast => { forecast.asOf = iso(now - HOUR); }), at: now, state: 'stale' },
-    { name: 'no stored forecast for the window', combined: edited(fleet({ weeklyRemaining: 80 }), forecast => { forecast.windows = forecast.windows.filter(window => window.windowId !== 'seven_day'); }), at: now, state: 'stale' },
+    // With no stored window forecast the icon has no binding window to follow and keeps the Claude weekly limit.
+    { name: 'no stored forecast for any window', combined: edited(fleet({ weeklyRemaining: 80 }), forecast => { forecast.windows = []; }), at: now, state: 'stale' },
     { name: 'no stored forecast at all', combined: edited(fleet({ weeklyRemaining: 80 }), forecast => { delete forecast.asOf; delete forecast.windows; }), at: now, state: 'stale' },
     { name: 'the Claude limit off', combined: fleet({ sources: { ...CODEX_OFF, claudeLimits: false } }), at: now, state: 'off' },
   ];
@@ -451,7 +457,7 @@ test('the menu bar and tray icon shows the Limits view\'s share used and its pac
       if (typeof dashboard[key] === 'string') assert.equal(icon[key], dashboard[key], `${name}: ${key}`);
       else assert.match(icon[key], dashboard[key], `${name}: ${key}`);
   }
-  assert.deepEqual([iconOf(fleet()).text, iconOf(fleet()).tip], ['73%', '73% used, over pace']);
+  assert.deepEqual([iconOf(fleet()).text, iconOf(fleet()).tip], ['73%', 'Claude weekly: 73% used, over pace']);
   const old = iconOf(fleet({ age: 20 }));
   assert.equal(old.fraction, 0.73);
   // An old reading keeps its number beside the icon. Only the tip says when it was read.

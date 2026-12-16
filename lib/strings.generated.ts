@@ -123,10 +123,17 @@ export const STRINGS = {
     "thisComputer": "this computer",
     "signInTip": "Sign in from the panel. Claude is signed out on this computer.",
     "signInTipElsewhere": "Run claude auth login --claudeai on {name}. Claude is signed out there.",
-    "readoutWeek": "Week",
-    "readoutWeekShort": "W",
-    "readoutSession": "5h",
-    "modelWeekly": "{engine} {model} weekly"
+    "modelWeekly": "{engine} {model} weekly",
+    "modelWindow": "{model} weekly",
+    "iconTipNamed": "{name}: {tip}",
+    "shortWeek": "week",
+    "shortHours": "{value}h",
+    "noLimitData": "No limit data",
+    "offInSettings": "Off in settings",
+    "notSetUp": "Not set up",
+    "signedOut": "Signed out",
+    "noPlan": "No plan limit",
+    "noRecentReading": "No recent reading"
   },
   "ledger": {
     "fanout": "{title} fanned out to {count} subagents and took {share} of the week. Nothing landed on main.",
