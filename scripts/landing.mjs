@@ -13,10 +13,9 @@ import {agentStatus} from '../lib/agent-status.mjs';
 import {sessionLabel} from '../lib/ledger-join.mjs';
 import {compact} from '../lib/panel-data.mjs';
 import {metric,resolveBlock} from '../lib/view-r2.mjs';
-import {dateIn,defaultScope,periodOf} from '../lib/scope.mjs';
+import {addDays,dateIn,defaultScope,periodOf} from '../lib/scope.mjs';
 
 const SITE=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..','site');
-const DAY=86400000;
 // Copied from the font packages the dashboard already ships, so the page loads no font from the network.
 export const LANDING_FONTS=[
   ['geist-sans','geist-sans-latin-200-normal.woff2'],['geist-sans','geist-sans-latin-400-normal.woff2'],
@@ -108,15 +107,15 @@ export function landingData(combined=demoSnapshot(),now=snapshotNow(combined)) {
   const sum=value=>value.sumLabel?`${byDevice(value)}, ${value.sumLabel}`:byDevice(value);
   // One row of this week's figures: what it cost and what it produced.
   const figures=[
-    {value:spend.value,text:spend.text,kind:'usd',label:'Spend at API prices',sub:byDevice(spend)},
+    {value:spend.value,text:spend.text,kind:'usd',label:'Spend at API prices',sub:sum(spend)},
     {value:tokens.value,text:tokens.text,kind:'compact',label:'Tokens',sub:sum(tokens)},
-    {value:onMain.value,text:String(onMain.value),kind:'int',label:'Commits on main',sub:`of ${onMain.of} commits`},
+    {value:onMain.value,text:String(onMain.value),kind:'int',label:'Commits on main',sub:onMain.sumLabel?`of ${onMain.of} commits, ${onMain.sumLabel}`:`of ${onMain.of} commits`},
     {value:sessions.value,text:sessions.text,kind:'int',label:'Sessions',sub:`on ${scope.devices.length} computers`},
   ];
 
   // Spend and commits on main for each of the last days, each day as the dashboard's day view reads it.
   const days=Array.from({length:CHART_DAYS},(_,index)=>{
-    const date=dateIn(timeZone,now-(CHART_DAYS-1-index)*DAY), day={...scope,range:{unit:'day',anchor:date}};
+    const date=addDays(today,index-(CHART_DAYS-1)), day={...scope,range:{unit:'day',anchor:date}};
     const daySpend=metric(combined,'spend',day,{now}), dayMain=metric(combined,'onMain',day,{now});
     return {date,label:weekday(date),today:date===today,spend:daySpend.value,spendText:daySpend.text,onMain:dayMain.value};
   });
@@ -129,7 +128,7 @@ export function landingData(combined=demoSnapshot(),now=snapshotNow(combined)) {
   const repos=resolveBlock('Breakdown',SAMPLE_VIEW.spec.elements.repos.props,combined,scope,{now});
 
   return {nowLabel,limits,lead,rings,bodies,sessionsToday:bodies.length,computers,all,figures,days,statusExcerpt,
-    view:{title:SAMPLE_VIEW.title,total:repos.total.text,parts:repos.parts.map(part=>({label:part.label,text:part.text,share:part.share})),
+    view:{title:SAMPLE_VIEW.title,total:repos.total.text,totalNote:repos.total.sumLabel ?? '',parts:repos.parts.map(part=>({label:part.label,text:part.text,share:part.share})),
       block:SAMPLE_VIEW.spec.elements.repos.type,metric:SAMPLE_VIEW.spec.elements.repos.props.metric,dim:SAMPLE_VIEW.spec.elements.repos.props.dim},
     week:{first:weekday(period.first),last:weekday(period.last)}};
 }
@@ -144,12 +143,14 @@ export function renderLanding(combined=demoSnapshot()) {
   const data=landingData(combined);
   const {lead,view,statusExcerpt:status}=data;
   const digits=Math.max(...data.limits.filter(limit=>limit.left!==null).map(limit=>String(limit.left).length));
-  const win=(limit,index)=>`<li class="${[limit.hot?'hot':'',limit.left===null?'none':'',limit===lead?'on':''].filter(Boolean).join(' ')}" data-i="${index}"${limit.left===null?'':' tabindex="0"'}>`
+  // A limit with a reading is a button that shows it in the readout. One without is plain text.
+  const win=(limit,index)=>`<li class="${[limit.hot?'hot':'',limit.left===null?'none':'',limit===lead?'on':''].filter(Boolean).join(' ')}">`
+    +(limit.left===null?'<div class="w">':`<button type="button" class="w" data-i="${index}" aria-pressed="${limit===lead}">`)
     +`<span class="n">${escape(limit.name)}</span><span class="v tab">${escape(limit.figure)}</span><span class="bar"><i style="transform:scaleX(${(limit.left??0)/100})"></i></span>`
-    +`<span class="f">${keep([limit.claim,limit.hot?null:limit.resets].filter(Boolean).join(', '))}</span></li>`;
-  const row=computer=>`<div class="tr"><span class="c1">${escape(computer.name)}</span><span class="c2 m g1">${escape(computer.system)}${computer.hub?', hub':''}</span>`
-    +`<span class="c3 m state${computer.current?' cur':''}"><i></i>${computer.state}</span><span class="c4 big tab">${computer.running}</span>`
-    +`<span class="c5 big tab">${escape(computer.tokens)}</span><span class="c6 m g1">${keep(computer.read)}</span></div>`;
+    +`<span class="f">${keep([limit.claim,limit.hot?null:limit.resets].filter(Boolean).join(', '))}</span>${limit.left===null?'</div>':'</button>'}</li>`;
+  const row=computer=>`<tr class="tr"><th scope="row" class="c1">${escape(computer.name)}</th><td class="c2 m g1">${escape(computer.system)}${computer.hub?', hub':''}</td>`
+    +`<td class="c3 m state${computer.current?' cur':''}"><i></i>${computer.state}</td><td class="c4 big tab">${computer.running}</td>`
+    +`<td class="c5 big tab">${escape(computer.tokens)}</td><td class="c6 m g1">${keep(computer.read)}</td></tr>`;
   const kpi=cell=>`<div><span class="v tab" data-to="${cell.value}" data-kind="${cell.kind}" data-text="${escape(cell.text)}">${escape(cell.text)}</span>`
     +`<span class="l">${escape(cell.label)}</span><span class="c">${escape(cell.sub)}</span></div>`;
   const most=Math.max(...data.days.map(day=>day.spend ?? 0)), mostMain=Math.max(...data.days.map(day=>day.onMain ?? 0));
@@ -178,7 +179,7 @@ export function renderLanding(combined=demoSnapshot()) {
     LEAD_CLAIM:keep(lead.claim),LEAD_RESETS:keep(lead.resets ?? ''),LEAD_HOT:lead.hot?' hot':'',
     WINS:data.limits.map(win).join('\n      '),
     TERM:term,
-    VIEW_TITLE:escape(view.title),VIEW_TOTAL:escape(view.total),VIEW_PARTS:view.parts.map(part).join(''),
+    VIEW_TITLE:escape(view.title),VIEW_TOTAL:escape(view.total),VIEW_NOTE:view.totalNote?escape(`, ${view.totalNote}`):'',VIEW_PARTS:view.parts.map(part).join(''),
     ROWS:data.computers.map(row).join('\n    '),
     ALL_RUNNING:String(data.all.running),ALL_TOKENS:escape(data.all.tokens),ALL_NOTE:escape(data.all.note),
     CHART_DAYS:String(CHART_DAYS),

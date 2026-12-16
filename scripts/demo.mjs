@@ -19,7 +19,11 @@ const ABSOLUTE=/(?:\b(?:src|href|srcset|action|poster)\s*=\s*["']?\s*|url\(\s*["
 // The landing page loads nothing at run time: no fetch, no request object and no resource from another host. It works
 // opened from a file, and a link out is only an <a href>.
 const LANDING_LOADS=[/\bfetch\s*\(/,/XMLHttpRequest/,/\bimport\s*\(/,/\bEventSource\b/,/\bWebSocket\b/,/\bsendBeacon\b/,
-  /\b(?:src|srcset|action|poster)\s*=\s*["']?\s*(?:https?:)?\/\//i,/url\(\s*["']?\s*(?:https?:)?\/\//i,/<link\b[^>]*\brel=["']?(?:stylesheet|preload|modulepreload|prefetch|preconnect|dns-prefetch)/i];
+  /\b(?:src|srcset|action|poster)\s*=\s*["']?\s*(?:https?:)?\/\//i,/url\(\s*["']?\s*(?:https?:)?\/\//i,/<link\b[^>]*\brel=["']?(?:stylesheet|preload|modulepreload|prefetch|preconnect|dns-prefetch)/i,
+  /<script\b[^>]*\bsrc\s*=/i,/<script\b[^>]*\btype\s*=\s*["']?module/i,/\bimport\b[^;\n]*?\bfrom\s*["'`]/,/@import\b/i,
+  /<link\b[^>]*\bhref\s*=\s*["']?\s*(?:[a-z][\w+.-]*:)?\/\//i,/<meta\b[^>]*\bhttp-equiv\s*=\s*["']?refresh/i];
+// The link preview's tags are the only ones taken out before that check: they name the published address, which loads nothing.
+const PREVIEW_TAG=/<meta (?:property="og:[\w:]+"|name="twitter:[\w:]+") content="[^"<>]*"\/>/g;
 // Where the demo is published, for the link preview that chat apps and social sites draw.
 export const DEMO_URL='https://observatory.arackal.org/';
 export const DEMO_DESCRIPTION='A dashboard that shows where your Claude Code and Codex usage went, what it shipped, and when each plan limit runs out.';
@@ -42,7 +46,7 @@ export function withLinkPreview(html,{url=DEMO_URL,description=DEMO_DESCRIPTION}
 }
 
 function forbidden() {
-  const words=[/\/Users\//,/\/home\//,/[A-Za-z]:\\\\/,/file:\/\//,/\blocalhost\b/,/127\.0\.0\.1/,/[\w.+-]+@[\w-]+\.[\w.]+/];
+  const words=[/\/Users\//,/\/home\//,/(?<![\w\\])[A-Z]:\\{1,2}[A-Za-z]/,/file:\/\//,/\blocalhost\b/,/127\.0\.0\.1/,/[\w.+-]+@[\w-]+\.[\w.]+/];
   const escape=text=>text.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
   const own=[hostname().split('.')[0],userInfo().username].filter(word=>word.length>=4 && !/^(runner|root)$/.test(word));
   return [...words,...own.map(word=>new RegExp(`\\b${escape(word)}\\b`,'i'))];
@@ -62,8 +66,17 @@ export async function checkDemo(dir,{patterns=forbidden()}={}) {
     if (!html) problems.push(`${page} is missing`);
     if (ABSOLUTE.test(html)) problems.push(`${page} uses an absolute path, which breaks under a subpath`);
   }
-  const landing=files.includes('index.html')?(await readFile(path.join(dir,'index.html'),'utf8')).replace(/<meta [^>]*>/g,''):'';
+  const page=files.includes('index.html')?await readFile(path.join(dir,'index.html'),'utf8'):'';
+  const landing=page.replace(PREVIEW_TAG,'');
   for (const pattern of LANDING_LOADS) if (pattern.test(landing)) problems.push(`index.html loads something at run time: ${pattern}`);
+  // Every file the page refers to is in the site: fonts, the demo, and the preview image at the published address.
+  const refs=[...page.matchAll(/(?:\b(?:src|href)\s*=\s*["']|url\(\s*["']?)([^"')\s]+)/gi)].map(match=>match[1])
+    .filter(ref=>!/^(?:#|[a-z][\w+.-]*:|\/\/)/i.test(ref));
+  for (const [,ref] of page.matchAll(/<meta [^>]*content="([^"]*)"/g)) if (ref.startsWith(DEMO_URL)) refs.push(ref.slice(DEMO_URL.length));
+  for (const ref of new Set(refs)) {
+    const file=decodeURI(ref.split(/[?#]/)[0]).replace(/^\.\//,'');
+    if (!files.includes(file==='' || file.endsWith('/') ? `${file}index.html` : file)) problems.push(`index.html refers to ${ref}, which the site does not have`);
+  }
   let data=null;
   try {data=JSON.parse(await readFile(path.join(dir,'demo','local','combined.json'),'utf8'));} catch {problems.push('demo/local/combined.json is missing or not JSON');}
   if (data) {

@@ -104,8 +104,8 @@
     rings.forEach((ring, index) => {
       if (ring.used === null) return;
       point(R * share[index], -Math.PI / 2);
-      const parts = [[ring.name.toUpperCase(), SOLID, null], [ring.figure.toUpperCase(), `rgba(${INK},.55)`, null]];
-      if (ring.phrase) parts.push([ring.phrase.toUpperCase(), ring.hot ? PAPER : `rgba(${INK},.55)`, ring.hot ? ACC : null]);
+      const parts = [[ring.name.toUpperCase(), SOLID, null], [ring.figure.toUpperCase(), `rgba(${INK},.6)`, null]];
+      if (ring.phrase) parts.push([ring.phrase.toUpperCase(), ring.hot ? PAPER : `rgba(${INK},.6)`, ring.hot ? ACC : null]);
       const gap = labelSize * 1.2, inset = labelSize * 0.5;
       const widths = parts.map(([text]) => r.measureText(text).width);
       const total = widths.reduce((sum, width) => sum + width, 0) + gap * (parts.length - 1) + inset;
@@ -114,8 +114,8 @@
       r.fillStyle = PAPER; r.fillRect(x - 10, PY - half, total + 20, half * 2);
       if (index < 16) { plates[index * 4] = x - 10; plates[index * 4 + 1] = PY - half; plates[index * 4 + 2] = x + total + 10; plates[index * 4 + 3] = PY + half; }
       parts.forEach(([text, color, block], at) => {
-        if (block) { r.fillStyle = block; r.fillRect(x - inset / 2, PY - half, widths[at] + inset, half * 2); x += inset / 2; }
-        r.fillStyle = color; r.fillText(text, x, PY + 0.5); x += widths[at] + gap;
+        if (block) { r.fillStyle = block; r.fillRect(x, PY - half, widths[at] + inset, half * 2); x += inset / 2; }
+        r.fillStyle = color; r.fillText(text, x, PY + 0.5); x += widths[at] + gap + (block ? inset / 2 : 0);
       });
     });
   }
@@ -288,7 +288,7 @@
     current = index;
     roll(limit.left);
     num.setAttribute('aria-label', `${limit.left} percent left`);
-    items.forEach((item, at) => item.classList.toggle('on', at === index));
+    items.forEach((item, at) => { item.classList.toggle('on', at === index); item.querySelector('button')?.setAttribute('aria-pressed', String(at === index)); });
     const words = () => { rname.textContent = limit.title; fw.textContent = limit.claim; fr.textContent = limit.resets ?? ''; fc.classList.toggle('hot', limit.hot); };
     clearTimeout(swapTimer);
     if (instant || frozen()) { inst.classList.remove('swap'); words(); return; }
@@ -305,15 +305,17 @@
       schedule();
     }, Math.max(CYCLE_MS, heldUntil - performance.now()));
   };
+  // A click, Enter or Space picks a limit. Only that is announced, never the rotation.
+  const said = $('said');
   const pick = event => {
-    const item = event.target.closest('li');
-    if (!item || item.classList.contains('none')) return;
+    const button = event.target.closest('button[data-i]');
+    if (!button) return;
+    const index = Number(button.dataset.i), limit = data.limits[index];
     heldUntil = performance.now() + HOLD_MS;
-    if (Number(item.dataset.i) !== current) show(Number(item.dataset.i));
+    if (index !== current) show(index);
+    said.textContent = `${limit.title}: ${limit.left} percent left. ${[limit.claim, limit.resets].filter(Boolean).join('. ')}.`;
     schedule();
   };
-  on(wins, 'pointerover', pick);
-  on(wins, 'focusin', pick);
   on(wins, 'click', pick);
 
   /* ---------- Entrances ----------
@@ -349,7 +351,7 @@
   };
   const reveal = target => {
     if (target === inst) {
-      enter(inst, () => roll(0), () => { roll(data.limits[data.lead].left); rolled = true; schedule(); });
+      enter(inst, () => roll(0), () => { roll(data.limits[current].left); rolled = true; schedule(); });
       return;
     }
     if (target === black) {
@@ -373,7 +375,7 @@
     for (const row of black.querySelectorAll('.term .row')) row.classList.add('in');
     for (const cell of counters) cell.textContent = cell.dataset.text;
     rolled = true;
-    show(data.lead, { instant: true });
+    show(current, { instant: true });
     for (let at = 0; at < rings.length; at++) glows[at] = targets[at];
     if (W) drawSky(0);
   };

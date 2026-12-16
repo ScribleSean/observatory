@@ -6,12 +6,15 @@ import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import {checkDemo,withLinkPreview,DEMO_URL,LANDING_DESCRIPTION} from './demo.mjs';
 import {renderLanding,landingData,demoSnapshot,LANDING_FONTS,SETUP_PROMPT} from './landing.mjs';
 import {snapshotNow} from '../lib/demo-clock.mjs';
 import {sampleR2Combined} from '../lib/sample-r2.mjs';
 import {claimedRunout,shown} from '../lib/forecast.mjs';
 import {freshness} from '../lib/panel-data.mjs';
+import {metric} from '../lib/view-r2.mjs';
+import {defaultScope} from '../lib/scope.mjs';
 
 const fictional={demo:true,devices:[{host:'Mac',name:'Studio'},{host:'Windows',name:'Tower'},{host:'Linux',name:'Lab'}]};
 
@@ -132,7 +135,9 @@ const visible=html=>[
 
 test('the landing page is complete without JavaScript and links to the demo beside it',async()=>{
   const html=renderLanding();
-  assert.deepEqual(await checkDemo(await demoFolder({landing:withLinkPreview(html,{description:LANDING_DESCRIPTION})})),[],'the real page passes the check the deploy runs');
+  const assets=Object.fromEntries([...LANDING_FONTS.map(([,font])=>[`fonts/${font}`,'font']),['og.png','png']]);
+  assert.deepEqual(await checkDemo(await demoFolder({landing:withLinkPreview(html,{description:LANDING_DESCRIPTION}),extra:assets})),[],'the real page passes the check the deploy runs');
+  assert.ok((await checkDemo(await demoFolder({landing:withLinkPreview(html,{description:LANDING_DESCRIPTION})}))).some(problem=>/refers to fonts\//.test(problem)),'a font the page names must be in the site');
   assert.doesNotMatch(html,/\{\{[A-Z_]+\}\}/,'every placeholder is filled');
   assert.doesNotMatch(html,/(src|href)="\//,'no absolute path, so it works under a subpath');
   assert.match(html,/href="\.\/demo\/"/);
@@ -215,6 +220,25 @@ test('the landing page hands an agent one line to set it up, with the commands b
 test('the demo check refuses a landing page that loads anything at run time',async()=>{
   for (const landing of ['<script>fetch("./x.json")</script>','<script>new XMLHttpRequest()</script>','<script>import("./x.js")</script>',
     '<script>new WebSocket("wss://x")</script>','<script>navigator.sendBeacon("/x")</script>','<img src="https://example.com/x.png">',
-    '<link rel="stylesheet" href="https://example.com/x.css">','<style>body{background:url(https://example.com/x.png)}</style>'])
+    '<link rel="stylesheet" href="https://example.com/x.css">','<style>body{background:url(https://example.com/x.png)}</style>',
+    '<script src="./x.js"></script>','<script type="module">1</script>','<script>import x from "./x.js"</script>',
+    '<style>@import url(https://example.com/x.css)</style>','<link rel="icon" href="https://example.com/x.ico">',
+    '<meta http-equiv="refresh" content="0;url=https://example.com">','<meta property="og:x" content="1"><script src="https://example.com/x.js"></script>'])
     assert.ok((await checkDemo(await demoFolder({landing}))).length>0,landing);
+});
+
+test('the landing script parses, and the week figures are the dashboard\'s own, sum note included',()=>{
+  const combined=demoSnapshot(), now=snapshotNow(combined), html=renderLanding(combined);
+  const script=html.match(/<script>\n([\s\S]*?)<\/script>/)[1];
+  assert.doesNotThrow(()=>new vm.Script(script,{filename:'landing.js'}),'the inline script is valid JavaScript');
+  const scope=defaultScope(combined,{now}), week=html.slice(html.indexOf('id="week"'));
+  for (const [key,label] of [['spend','Spend at API prices'],['tokens','Tokens'],['onMain','Commits on main'],['sessions','Sessions']]) {
+    const value=metric(combined,key,scope,{now});
+    const cell=week.match(new RegExp(`data-text="([^"]*)">[^<]*</span><span class="l">${label}</span><span class="c">([^<]*)</span>`));
+    assert.ok(cell,`${label} is on the page`);
+    assert.equal(cell[1],key==='onMain'?String(value.value):value.text,`${label} is the dashboard's figure`);
+    if (value.sumLabel) assert.ok(cell[2].endsWith(value.sumLabel),`${label} says it is ${value.sumLabel}`);
+  }
+  assert.match(week,/not deduplicated/,'a sum across computers says so');
+  assert.match(week,/Last 7 days/,'the chart says which days it covers');
 });

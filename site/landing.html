@@ -81,6 +81,7 @@ a:focus-visible,button:focus-visible,li:focus-visible{outline:2px solid var(--bl
 .strip span{height:.8em;line-height:.8;display:block}
 .from .strip{transition:none}
 .pct{font-size:.333em;font-weight:400;letter-spacing:-.02em;margin:.06em 0 0 .06em;line-height:1}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .pct small{display:block;font-family:var(--mono);font-size:var(--t-1);letter-spacing:.04em;text-transform:uppercase;color:var(--ink60);margin-top:calc(var(--u)*1.5)}
 .fc{display:flex;align-items:baseline;gap:calc(var(--u)*2);flex-wrap:wrap;font-size:var(--t1);font-weight:500;letter-spacing:-.015em;min-height:1.4em}
 .fc .w,.fc .r{transition:color .4s var(--out),opacity .3s}
@@ -88,23 +89,24 @@ a:focus-visible,button:focus-visible,li:focus-visible{outline:2px solid var(--bl
 .fc .r{color:var(--ink60)}
 .swap .rlab span:first-child,.swap .fc .w,.swap .fc .r{opacity:0}
 .wins{grid-column:9/span 4;list-style:none;border-top:1px solid var(--ink)}
-.wins li{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"n v" "b b" "f f";row-gap:var(--u);padding:calc(var(--u)*2) 0;border-bottom:1px solid var(--ink14);color:var(--ink60);transition:color .3s;cursor:pointer}
-.wins li.none{cursor:default;color:var(--ink35)}
+.wins li{border-bottom:1px solid var(--ink14);color:var(--ink60);transition:color .3s}
+.wins .w{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"n v" "b b" "f f";row-gap:var(--u);padding:calc(var(--u)*2) 0;width:100%;font:inherit;color:inherit;background:none;border:0;border-radius:0;text-align:left;cursor:pointer}
+.wins li.none .w{cursor:default}
 .wins li .n{grid-area:n;font-weight:500}
 .wins li .v{grid-area:v;font-family:var(--mono);font-size:14px}
 .wins li .bar{grid-area:b;height:4px;background:var(--ink6);position:relative;overflow:hidden}
 .wins li .bar i{position:absolute;inset:0;background:var(--ink35);transform-origin:left;transition:background-color .3s,transform 1s var(--roll)}
-.wins li .f{grid-area:f;font-family:var(--mono);font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--ink35)}
+.wins li .f{grid-area:f;font-family:var(--mono);font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--ink60)}
 .wins li.on{color:var(--ink)}
 .wins li.on .bar i{background:var(--ink)}
 .wins li.hot .bar i{background:var(--blue)}
-.wins li.on .f{color:var(--ink60)}
+.wins li.on .f{color:var(--ink)}
 .wins li.hot .f{color:var(--blue)}
 .from .wins li .bar i{transform:scaleX(0)!important;transition:none}
 
 /* agents: the one full-bleed ink band */
 .band{background:var(--ink);color:var(--on-ink);padding-block:calc(var(--u)*12);margin-top:var(--sec)}
-.band .lede{grid-column:1/span 8;font-size:clamp(var(--t2),2.7vw,var(--t3));font-weight:500;line-height:1.15;letter-spacing:-.03em;margin-bottom:calc(var(--u)*8)}
+.band .lede{grid-column:1/span 8;font-family:inherit;font-size:clamp(var(--t2),2.7vw,var(--t3));font-weight:500;line-height:1.15;letter-spacing:-.03em;margin-bottom:calc(var(--u)*8)}
 .term{grid-column:1/span 7;min-width:0;font-family:var(--mono);font-size:clamp(12px,1vw,14px);line-height:1.8;border-top:1px solid var(--paper16);padding-top:calc(var(--u)*3)}
 .term .row{display:grid;grid-template-columns:7ch minmax(0,1fr);column-gap:2ch;white-space:pre-wrap;overflow-wrap:anywhere;transition:opacity .35s var(--out)}
 .term .who{color:var(--paper45)}
@@ -130,7 +132,9 @@ a:focus-visible,button:focus-visible,li:focus-visible{outline:2px solid var(--bl
 .from .bars i{transform:scaleX(0);transition:none}
 
 /* computers */
-.tbl{border-top:1px solid var(--ink)}
+.tbl{display:block;width:100%;border-collapse:collapse;border-top:1px solid var(--ink)}
+.tbl thead,.tbl tbody,.tbl tfoot{display:block}
+:where(.tbl) :where(th,td){font-weight:inherit;text-align:start;padding:0}
 .tr{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));column-gap:var(--gap);align-items:baseline;padding:calc(var(--u)*2.5) 0;border-bottom:1px solid var(--ink14);transition:opacity .7s var(--out),transform .7s var(--out)}
 .tr.th{padding:calc(var(--u)*1.5) 0;color:var(--ink60)}
 .tr>*{min-width:0}
@@ -148,14 +152,15 @@ a:focus-visible,button:focus-visible,li:focus-visible{outline:2px solid var(--bl
 
 /* the week */
 .wk{display:flex;justify-content:space-between;gap:var(--u);padding-bottom:calc(var(--u)*1.5);border-bottom:1px solid var(--ink);color:var(--ink60)}
-.wk span:first-child{color:var(--ink)}
+.wk h2{font:inherit;color:var(--ink)}
 .kpis>div{padding:calc(var(--u)*3) var(--gap) calc(var(--u)*4) 0;display:grid;gap:var(--u);align-content:start;grid-column:span 3;min-width:0}
 .kpis>div+div{border-left:1px solid var(--ink14);padding-left:var(--gap)}
 .kpis .v{font-weight:200;font-size:clamp(var(--t4),5.6vw,var(--t6));letter-spacing:-.06em;line-height:.88;white-space:nowrap}
 .kpis .l{font-weight:600;margin-top:var(--u)}
 .kpis .c{font-family:var(--mono);font-size:var(--t-1);line-height:1.5;color:var(--ink60)}
 .chart{border-top:1px solid var(--ink14)}
-.days{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));column-gap:var(--gap);padding-top:calc(var(--u)*5)}
+.chart .ch{padding-top:calc(var(--u)*2);color:var(--ink60)}
+.days{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));column-gap:var(--gap);padding-top:calc(var(--u)*3)}
 .day{display:grid;grid-template-rows:clamp(144px,14vw,208px) clamp(72px,6vw,96px) auto;min-width:0}
 .day .sp,.day .mn{position:relative;display:block;width:min(100%,56px)}
 .day .sp{border-bottom:1px solid var(--ink)}
@@ -176,7 +181,7 @@ a:focus-visible,button:focus-visible,li:focus-visible{outline:2px solid var(--bl
 
 /* install */
 .install{padding-bottom:var(--sec)}
-.install .lab{grid-column:1/-1;padding-bottom:calc(var(--u)*1.5);border-bottom:1px solid var(--ink);margin-bottom:calc(var(--u)*4)}
+.install .lab{grid-column:1/-1;font-weight:inherit;padding-bottom:calc(var(--u)*1.5);border-bottom:1px solid var(--ink);margin-bottom:calc(var(--u)*4)}
 .install .ask{grid-column:1/span 6;align-self:start}
 .install .ask code{font-size:clamp(14px,1.25vw,18px);padding:calc(var(--u)*3)}
 .hand{grid-column:8/span 5;display:grid;gap:var(--u);align-self:start}
@@ -199,9 +204,11 @@ a:focus-visible,button:focus-visible,li:focus-visible{outline:2px solid var(--bl
   .view{margin-top:calc(var(--u)*5)}
   .tr{grid-template-columns:minmax(0,1.5fr) minmax(0,.8fr) minmax(0,1fr);row-gap:4px}
   .c1,.c2,.c3,.c4,.c5,.c6{grid-column:auto}
-  .c2,.c3{display:none}
-  .c6{grid-column:1/-1;text-align:left}
-  .th .c6{display:none}
+  .c2{display:none}
+  .c1{grid-area:1/1}.c4{grid-area:1/2}.c5{grid-area:1/3}
+  .c3{grid-area:2/1}
+  .c6{grid-area:2/2/3/4;text-align:right}
+  .th .c3,.th .c6{display:none}
   .install .ask,.hand{grid-column:1/-1}
   .hand{margin-top:calc(var(--u)*4)}
 }
@@ -243,6 +250,7 @@ a:focus-visible,button:focus-visible,li:focus-visible{outline:2px solid var(--bl
   <nav><a href="./demo/">Demo</a><a href="https://github.com/ScribleSean/observatory">GitHub</a></nav>
 </header>
 
+<main>
 <section class="wrap hero grid">
   <h1>See how much of each plan limit is left.</h1>
   <div class="cta">
@@ -257,13 +265,13 @@ a:focus-visible,button:focus-visible,li:focus-visible{outline:2px solid var(--bl
   <div class="card" id="card" aria-hidden="true"></div>
 </div>
 
-<main>
 <section class="wrap sec" id="limits">
   <div class="grid inst" id="inst">
     <div class="readout">
       <div class="rlab m"><span id="rname">{{LEAD_TITLE}}</span><span>{{NOW}}</span></div>
       <div class="num" id="num" role="img" aria-label="{{LEAD_LEFT}} percent left">{{DIGITS}}<span class="pct" aria-hidden="true">%<small>left</small></span></div>
-      <div class="fc{{LEAD_HOT}}" id="fc" aria-live="polite"><span class="w" id="fw">{{LEAD_CLAIM}}</span><span class="r" id="fr">{{LEAD_RESETS}}</span></div>
+      <div class="fc{{LEAD_HOT}}" id="fc"><span class="w" id="fw">{{LEAD_CLAIM}}</span><span class="r" id="fr">{{LEAD_RESETS}}</span></div>
+      <p class="sr" id="said" aria-live="polite"></p>
     </div>
     <ol class="wins" id="wins">
       {{WINS}}
@@ -274,7 +282,7 @@ a:focus-visible,button:focus-visible,li:focus-visible{outline:2px solid var(--bl
 <section class="band" id="agents">
   <div class="wrap" id="black">
     <div class="grid">
-      <p class="lede">Agents read the same numbers as JSON and save dashboard views over MCP.</p>
+      <h2 class="lede">Agents read the same numbers as JSON and save dashboard views over MCP.</h2>
     </div>
     <div class="grid">
       <div class="term" id="term">
@@ -282,7 +290,7 @@ a:focus-visible,button:focus-visible,li:focus-visible{outline:2px solid var(--bl
       </div>
       <div class="view">
         <div class="vh"><h3>{{VIEW_TITLE}}</h3><span class="m">Saved view</span></div>
-        <div><div class="tot tab">{{VIEW_TOTAL}}</div><div class="m sub">This week at API prices</div></div>
+        <div><div class="tot tab">{{VIEW_TOTAL}}</div><div class="m sub">This week at API prices{{VIEW_NOTE}}</div></div>
         <div class="bars">{{VIEW_PARTS}}</div>
       </div>
     </div>
@@ -290,19 +298,22 @@ a:focus-visible,button:focus-visible,li:focus-visible{outline:2px solid var(--bl
 </section>
 
 <section class="wrap sec" id="computers">
-  <div class="tbl">
-    <div class="tr th m"><span class="c1">Computer</span><span class="c2">System</span><span class="c3">State</span><span class="c4">Running</span><span class="c5 big">Tokens today</span><span class="c6">Last read</span></div>
+  <table class="tbl">
+    <thead><tr class="tr th m"><th scope="col" class="c1">Computer</th><th scope="col" class="c2">System</th><th scope="col" class="c3">State</th><th scope="col" class="c4">Running</th><th scope="col" class="c5 big">Tokens today</th><th scope="col" class="c6">Last read</th></tr></thead>
+    <tbody>
     {{ROWS}}
-    <div class="tr sum"><span class="c1">All</span><span class="c2"></span><span class="c3"></span><span class="c4 big tab">{{ALL_RUNNING}}</span><span class="c5 big tab">{{ALL_TOKENS}}</span><span class="c6 m">{{ALL_NOTE}}</span></div>
-  </div>
+    </tbody>
+    <tfoot><tr class="tr sum"><th scope="row" class="c1">All</th><td class="c2"></td><td class="c3"></td><td class="c4 big tab">{{ALL_RUNNING}}</td><td class="c5 big tab">{{ALL_TOKENS}}</td><td class="c6 m">{{ALL_NOTE}}</td></tr></tfoot>
+  </table>
 </section>
 
 <section class="wrap sec" id="week">
-  <div class="wk m"><span>{{WEEK_SPAN}}</span><span>Every computer</span></div>
+  <div class="wk m"><h2>{{WEEK_SPAN}}</h2><span>Every computer</span></div>
   <div class="grid kpis">
     {{FIGURES}}
   </div>
   <div class="chart">
+    <div class="ch m">Last {{CHART_DAYS}} days</div>
     <div class="days" style="--n:{{CHART_DAYS}}" role="img" aria-label="{{CHART_LABEL}}">
       {{DAYS}}
     </div>
@@ -311,7 +322,7 @@ a:focus-visible,button:focus-visible,li:focus-visible{outline:2px solid var(--bl
 </section>
 
 <section class="wrap sec install grid" id="install">
-  <span class="lab m">Install</span>
+  <h2 class="lab m">Install</h2>
   <div class="ask"><code id="prompt2">{{PROMPT}}</code><button type="button" class="copy" data-copy="prompt2">Copy</button></div>
   <div class="hand"><span class="m">Or in a terminal</span>
 <pre><span class="p">$ </span>git clone https://github.com/ScribleSean/observatory
