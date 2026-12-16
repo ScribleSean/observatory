@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Observatory: plan limits for Claude Code and Codex</title>
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#f5f4f0">
+<script>if(/[?&]still\b/.test(location.search))document.documentElement.classList.add('still')</script>
+<style>
+@font-face{font-family:G;src:url(fonts/geist-sans-latin-200-normal.woff2) format('woff2');font-weight:200;font-display:swap}
+@font-face{font-family:G;src:url(fonts/geist-sans-latin-400-normal.woff2) format('woff2');font-weight:400;font-display:swap}
+@font-face{font-family:G;src:url(fonts/geist-sans-latin-500-normal.woff2) format('woff2');font-weight:500;font-display:swap}
+@font-face{font-family:G;src:url(fonts/geist-sans-latin-600-normal.woff2) format('woff2');font-weight:600;font-display:swap}
+@font-face{font-family:GM;src:url(fonts/geist-mono-latin-400-normal.woff2) format('woff2');font-weight:400;font-display:swap}
+@font-face{font-family:GM;src:url(fonts/geist-mono-latin-500-normal.woff2) format('woff2');font-weight:500;font-display:swap}
+/* Three colors and their tints: ink, paper and one blue. A type scale on a 4:3 ratio from 16px, and spacing on an 8px unit. */
+:root{
+  --ink:#111113;--paper:#f5f4f0;--blue:#1f3dff;
+  --ink60:#6c6c6b;--ink35:#a5a5a3;--ink14:#d5d4d1;--ink6:#e8e7e3;
+  --on-ink:#f5f4f0;--paper70:#b2b1af;--paper45:#7e7e7d;--paper16:#353536;--blue-on-ink:#8a98f7;
+  --t-1:12px;--t0:16px;--t1:21.33px;--t2:28.43px;--t3:37.9px;--t4:50.52px;--t5:67.34px;--t6:89.76px;--t7:119.65px;
+  --u:8px;--pad:clamp(20px,3.4vw,48px);--gap:clamp(16px,1.7vw,24px);
+  --sec:clamp(96px,10vw,160px);
+  --mono:GM,ui-monospace,Menlo,monospace;
+  --out:cubic-bezier(.22,.61,.36,1);--roll:cubic-bezier(.65,0,.35,1);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+.still *,.still *::before,.still *::after{transition:none!important;animation:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+html{background:var(--paper);color:var(--ink);font:400 var(--t0)/1.5 G,system-ui,sans-serif;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%}
+body{overflow-x:hidden}
+a{color:inherit;text-decoration:none}
+a:focus-visible,button:focus-visible,li:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.wrap{padding-inline:var(--pad)}
+.grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));column-gap:var(--gap)}
+.m{font-family:var(--mono);font-size:var(--t-1);line-height:1.5;letter-spacing:.04em;text-transform:uppercase}
+.tab{font-variant-numeric:tabular-nums}
+
+/* top */
+.top{display:flex;align-items:center;justify-content:space-between;height:calc(var(--u)*8);border-bottom:1px solid var(--ink)}
+.brand{display:flex;align-items:center;gap:calc(var(--u)*1.25);font-weight:600;font-size:var(--t0);letter-spacing:-.01em}
+.brand svg{width:20px;height:20px}
+.top nav{display:flex;gap:calc(var(--u)*4);font-weight:500}
+.top nav a,.foot a{transition:color .2s}
+.top nav a:hover,.foot a:hover{color:var(--blue)}
+
+/* hero */
+.hero{padding-top:calc(var(--u)*12);padding-bottom:calc(var(--u)*8)}
+.hero h1{grid-column:1/span 9;font-weight:600;font-size:clamp(var(--t4),8.4vw,var(--t7));line-height:.92;letter-spacing:-.052em}
+.cta{grid-column:1/span 6;margin-top:calc(var(--u)*6)}
+.cta .m{display:block;color:var(--ink60);margin-bottom:var(--u)}
+.ask{display:flex;align-items:stretch;border:1px solid var(--ink)}
+.ask code{flex:1;min-width:0;padding:calc(var(--u)*2);font-family:var(--mono);font-size:14px;line-height:1.5;overflow-wrap:break-word}
+.copy{flex:none;min-width:calc(var(--u)*12);border:0;border-left:1px solid var(--ink);background:var(--ink);color:var(--paper);font:500 var(--t0) G,system-ui,sans-serif;cursor:pointer;transition:background-color .2s}
+.copy:hover,.copy.done{background:var(--blue)}
+
+/* the orbit */
+.sky{position:relative;height:clamp(420px,48vw,720px);border-block:1px solid var(--ink);overflow:hidden}
+#sky{position:absolute;inset:0;width:100%;height:100%;touch-action:pan-y}
+.skybar{position:absolute;inset:0 0 auto;display:flex;justify-content:space-between;gap:var(--u);padding:calc(var(--u)*2) var(--pad);pointer-events:none;color:var(--ink60)}
+.card{position:absolute;left:0;top:0;z-index:2;pointer-events:none;min-width:220px;max-width:280px;padding:calc(var(--u)*2);border:1px solid var(--ink);background:var(--paper);opacity:0;transition:opacity .2s var(--out);will-change:transform,opacity}
+.card.on{opacity:1}
+.card .t{color:var(--ink60);margin-bottom:var(--u)}
+.card .f{font-size:var(--t2);font-weight:600;letter-spacing:-.03em;line-height:1}
+.card .s{font-weight:500;margin-top:var(--u)}
+.card .s.acc{color:var(--blue)}
+.card .r{color:var(--ink60)}
+
+.sec{padding-top:var(--sec)}
+
+/* the readout */
+.inst{align-items:end;border-bottom:1px solid var(--ink);padding-bottom:calc(var(--u)*5)}
+.readout{grid-column:1/span 8;min-width:0}
+.rlab{display:flex;justify-content:space-between;gap:var(--u);color:var(--ink60)}
+.rlab span:first-child{color:var(--ink)}
+.rlab span{transition:opacity .3s}
+.num{display:flex;align-items:flex-start;font-weight:200;font-size:clamp(150px,25vw,359px);line-height:.8;letter-spacing:-.06em;margin:calc(var(--u)*3) 0 calc(var(--u)*3) -.045em;font-variant-numeric:tabular-nums;height:.8em}
+.digit{display:inline-block;height:.8em;overflow:hidden;width:.58em;text-align:center}
+.strip{display:flex;flex-direction:column;transition:transform 1s var(--roll);will-change:transform}
+.strip span{height:.8em;line-height:.8;display:block}
+.from .strip{transition:none}
+.pct{font-size:.333em;font-weight:400;letter-spacing:-.02em;margin:.06em 0 0 .06em;line-height:1}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.pct small{display:block;font-family:var(--mono);font-size:var(--t-1);letter-spacing:.04em;text-transform:uppercase;color:var(--ink60);margin-top:calc(var(--u)*1.5)}
+.fc{display:flex;align-items:baseline;gap:calc(var(--u)*2);flex-wrap:wrap;font-size:var(--t1);font-weight:500;letter-spacing:-.015em;min-height:1.4em}
+.fc .w,.fc .r{transition:color .4s var(--out),opacity .3s}
+.fc.hot .w{color:var(--blue)}
+.fc .r{color:var(--ink60)}
+.swap .rlab span:first-child,.swap .fc .w,.swap .fc .r{opacity:0}
+.wins{grid-column:9/span 4;list-style:none;border-top:1px solid var(--ink)}
+.wins li{border-bottom:1px solid var(--ink14);color:var(--ink60);transition:color .3s}
+.wins .w{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"n v" "b b" "f f";row-gap:var(--u);padding:calc(var(--u)*2) 0;width:100%;font:inherit;color:inherit;background:none;border:0;border-radius:0;text-align:left;cursor:pointer}
+.wins li.none .w{cursor:default}
+.wins li .n{grid-area:n;font-weight:500}
+.wins li .v{grid-area:v;font-family:var(--mono);font-size:14px}
+.wins li .bar{grid-area:b;height:4px;background:var(--ink6);position:relative;overflow:hidden}
+.wins li .bar i{position:absolute;inset:0;background:var(--ink35);transform-origin:left;transition:background-color .3s,transform 1s var(--roll)}
+.wins li .f{grid-area:f;font-family:var(--mono);font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--ink60)}
+.wins li.on{color:var(--ink)}
+.wins li.on .bar i{background:var(--ink)}
+.wins li.hot .bar i{background:var(--blue)}
+.wins li.on .f{color:var(--ink)}
+.wins li.hot .f{color:var(--blue)}
+.from .wins li .bar i{transform:scaleX(0)!important;transition:none}
+
+/* agents: the one full-bleed ink band */
+.band{background:var(--ink);color:var(--on-ink);padding-block:calc(var(--u)*12);margin-top:var(--sec)}
+.band .lede{grid-column:1/span 8;font-family:inherit;font-size:clamp(var(--t2),2.7vw,var(--t3));font-weight:500;line-height:1.15;letter-spacing:-.03em;margin-bottom:calc(var(--u)*8)}
+.term{grid-column:1/span 7;min-width:0;font-family:var(--mono);font-size:clamp(12px,1vw,14px);line-height:1.8;border-top:1px solid var(--paper16);padding-top:calc(var(--u)*3)}
+.term .row{display:grid;grid-template-columns:7ch minmax(0,1fr);column-gap:2ch;white-space:pre-wrap;overflow-wrap:anywhere;transition:opacity .35s var(--out)}
+.term .who{color:var(--paper45)}
+.term .o{color:var(--paper70)}
+.term .k{color:var(--on-ink)}
+.term .a{color:var(--blue-on-ink)}
+.term .hl{color:#fff;background:var(--blue);padding:0 .35em}
+.term .gap{height:1.1em}
+.typing .term .row:not(.in){opacity:0;transition:none}
+.caret{display:inline-block;width:.6em;height:1.15em;vertical-align:-.25em;background:var(--on-ink);animation:blink 1.1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.view{grid-column:9/span 4;background:var(--paper);color:var(--ink);padding:calc(var(--u)*3);display:flex;flex-direction:column;gap:calc(var(--u)*2);min-width:0;align-self:start}
+.view .vh{display:flex;justify-content:space-between;align-items:baseline;gap:var(--u);border-bottom:1px solid var(--ink14);padding-bottom:calc(var(--u)*1.5)}
+.view h3{font-size:var(--t0);font-weight:600;letter-spacing:-.01em}
+.view .vh .m{color:var(--ink60)}
+.view .tot{font-weight:200;font-size:var(--t5);letter-spacing:-.05em;line-height:.9}
+.view .sub{color:var(--ink60);margin-top:var(--u)}
+.bars{display:grid;gap:var(--u)}
+.bars div{display:grid;grid-template-columns:8ch minmax(0,1fr) 5ch;align-items:center;gap:calc(var(--u)*1.25);font-size:14px}
+.bars span:last-child{text-align:right;font-family:var(--mono);font-size:var(--t-1)}
+.bars i{display:block;height:8px;background:var(--ink14);transform-origin:left;transform:scaleX(var(--s));transition:transform 1.1s var(--out)}
+.bars div:first-child i{background:var(--ink)}
+.from .bars i{transform:scaleX(0);transition:none}
+
+/* computers */
+.tbl{display:block;width:100%;border-collapse:collapse;border-top:1px solid var(--ink)}
+.tbl thead,.tbl tbody,.tbl tfoot{display:block}
+:where(.tbl) :where(th,td){font-weight:inherit;text-align:start;padding:0}
+.tr{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));column-gap:var(--gap);align-items:baseline;padding:calc(var(--u)*2.5) 0;border-bottom:1px solid var(--ink14);transition:opacity .7s var(--out),transform .7s var(--out)}
+.tr.th{padding:calc(var(--u)*1.5) 0;color:var(--ink60)}
+.tr>*{min-width:0}
+.c1{grid-column:span 3;font-size:var(--t2);font-weight:600;letter-spacing:-.035em;line-height:1.1}
+.th .c1{font-size:var(--t-1);font-weight:400;letter-spacing:.04em;line-height:1.5}
+.c2{grid-column:span 2;color:var(--ink60)}.c3{grid-column:span 2}.c4{grid-column:span 1;text-align:right}.c5{grid-column:span 2;text-align:right}.c6{grid-column:span 2;text-align:right;color:var(--ink60)}
+.tr .big{font-size:var(--t2);font-weight:400;letter-spacing:-.03em;line-height:1.1}
+.th .big{font-size:var(--t-1);letter-spacing:.04em;line-height:1.5}
+.state{display:inline-flex;align-items:center;gap:var(--u);color:var(--ink60)}
+.state i{width:8px;height:8px;border:1px solid var(--ink)}
+.state.cur{color:var(--ink)}
+.state.cur i{background:var(--ink)}
+.tr.sum{border-bottom:1px solid var(--ink)}
+.from .tbl .tr:not(.th){opacity:0;transform:translate3d(0,8px,0);transition:none}
+
+/* the week */
+.wk{display:flex;justify-content:space-between;gap:var(--u);padding-bottom:calc(var(--u)*1.5);border-bottom:1px solid var(--ink);color:var(--ink60)}
+.wk h2{font:inherit;color:var(--ink)}
+.kpis>div{padding:calc(var(--u)*3) var(--gap) calc(var(--u)*4) 0;display:grid;gap:var(--u);align-content:start;grid-column:span 3;min-width:0}
+.kpis>div+div{border-left:1px solid var(--ink14);padding-left:var(--gap)}
+.kpis .v{font-weight:200;font-size:clamp(var(--t4),5.6vw,var(--t6));letter-spacing:-.06em;line-height:.88;white-space:nowrap}
+.kpis .l{font-weight:600;margin-top:var(--u)}
+.kpis .c{font-family:var(--mono);font-size:var(--t-1);line-height:1.5;color:var(--ink60)}
+.chart{border-top:1px solid var(--ink14)}
+.chart .ch{padding-top:calc(var(--u)*2);color:var(--ink60)}
+.days{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));column-gap:var(--gap);padding-top:calc(var(--u)*3)}
+.day{display:grid;grid-template-rows:clamp(144px,14vw,208px) clamp(72px,6vw,96px) auto;min-width:0}
+.day .sp,.day .mn{position:relative;display:block;width:min(100%,56px)}
+.day .sp{border-bottom:1px solid var(--ink)}
+.day .sp::before,.day .mn::before{content:"";position:absolute;left:0;right:0;transition:transform 1.1s var(--out)}
+.day .sp::before{bottom:0;top:0;background:var(--ink);transform-origin:bottom;transform:scaleY(var(--h))}
+.day .mn::before{top:4px;bottom:24px;background:var(--ink14);transform-origin:top;transform:scaleY(var(--h))}
+.day em{position:absolute;left:0;font-style:normal;font-family:var(--mono);font-size:11px;color:var(--ink60);white-space:nowrap;transition:opacity .6s var(--out)}
+.day .sp em{bottom:calc(var(--h) * 100% + 6px);color:var(--ink)}
+.day .mn em{top:calc(var(--h) * (100% - 28px) + 10px)}
+.day .dl{padding-top:calc(var(--u)*1.5);color:var(--ink60)}
+.day.today .dl{color:var(--ink)}
+.from .day .sp::before,.from .day .mn::before{transform:scaleY(0);transition:none}
+.from .day em{opacity:0;transition:none}
+.legend{display:flex;gap:calc(var(--u)*3);padding-top:calc(var(--u)*2);color:var(--ink60)}
+.legend span{display:inline-flex;align-items:center;gap:var(--u);white-space:nowrap}
+.legend i{width:10px;height:10px;background:var(--ink14)}
+.legend i.g{background:var(--ink)}
+
+/* install */
+.install{padding-bottom:var(--sec)}
+.install .lab{grid-column:1/-1;font-weight:inherit;padding-bottom:calc(var(--u)*1.5);border-bottom:1px solid var(--ink);margin-bottom:calc(var(--u)*4)}
+.install .ask{grid-column:1/span 6;align-self:start}
+.install .ask code{font-size:clamp(14px,1.25vw,18px);padding:calc(var(--u)*3)}
+.hand{grid-column:8/span 5;display:grid;gap:var(--u);align-self:start}
+.hand .m{color:var(--ink60)}
+.hand pre{font-family:var(--mono);font-size:14px;line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere}
+.hand pre .p{color:var(--ink35);user-select:none}
+.foot{display:flex;justify-content:space-between;gap:calc(var(--u)*2);align-items:center;height:calc(var(--u)*8);border-top:1px solid var(--ink);font-weight:500}
+.paused .caret{animation-play-state:paused}
+
+@media (max-width:1100px){
+  .kpis>div{grid-column:span 6}
+  .kpis>div:nth-child(3){border-left:0;padding-left:0}
+  .kpis>div:nth-child(n+3){border-top:1px solid var(--ink14)}
+}
+@media (max-width:900px){
+  .hero h1,.cta{grid-column:1/-1}
+  .readout,.wins{grid-column:1/-1}
+  .wins{margin-top:calc(var(--u)*3)}
+  .band .lede,.term,.view{grid-column:1/-1}
+  .view{margin-top:calc(var(--u)*5)}
+  .tr{grid-template-columns:minmax(0,1.5fr) minmax(0,.8fr) minmax(0,1fr);row-gap:4px}
+  .c1,.c2,.c3,.c4,.c5,.c6{grid-column:auto}
+  .c2{display:none}
+  .c1{grid-area:1/1}.c4{grid-area:1/2}.c5{grid-area:1/3}
+  .c3{grid-area:2/1}
+  .c6{grid-area:2/2/3/4;text-align:right}
+  .th .c3,.th .c6{display:none}
+  .install .ask,.hand{grid-column:1/-1}
+  .hand{margin-top:calc(var(--u)*4)}
+}
+@media (max-width:520px){
+  .hero{padding-top:calc(var(--u)*6);padding-bottom:calc(var(--u)*5)}
+  .hero h1{font-size:clamp(44px,12.6vw,var(--t5))}
+  .cta{margin-top:calc(var(--u)*4)}
+  .ask{flex-direction:column}
+  .copy{border-left:0;border-top:1px solid var(--ink);height:calc(var(--u)*6)}
+  .sky{height:360px}
+  .num{font-size:clamp(150px,50vw,240px)}
+  .band{padding-block:calc(var(--u)*8)}
+  .band .lede{margin-bottom:calc(var(--u)*5)}
+  .term{font-size:12px}
+  .term .row{grid-template-columns:minmax(0,1fr);column-gap:0}
+  .term .who{display:none}
+  .tr .big,.c1{font-size:var(--t1)}
+  .kpis>div{grid-column:span 12;border-left:0!important;padding-left:0!important;border-top:1px solid var(--ink14)}
+  .kpis>div:first-child{border-top:0}
+  .days{column-gap:6px}
+  .day em{font-size:9.5px;letter-spacing:-.02em}
+  .day .dl{font-size:10px;letter-spacing:.02em}
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="mark" viewBox="0 0 18 18" fill="none">
+    <path d="M2.5 12L12.5 7" stroke="currentColor" stroke-width="4" opacity=".28"/>
+    <path d="M2.5 12L8.7 8.9" stroke="currentColor" stroke-width="4"/>
+    <path d="M1 12.75L2.875 11.8125" stroke="currentColor" stroke-width="2"/>
+    <path d="M7.5 12L5 17M7.5 12L10 17" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+    <circle cx="15" cy="4" r="2" fill="currentColor"/>
+  </symbol>
+</svg>
+
+<header class="top wrap" id="top">
+  <a class="brand" href="#top"><svg aria-hidden="true"><use href="#mark"/></svg>Observatory</a>
+  <nav><a href="./demo/">Demo</a><a href="https://github.com/ScribleSean/observatory">GitHub</a></nav>
+</header>
+
+<main>
+<section class="wrap hero grid">
+  <h1>See how much of each plan limit is left.</h1>
+  <div class="cta">
+    <span class="m">Paste into Claude Code or Codex</span>
+    <div class="ask"><code id="prompt">{{PROMPT}}</code><button type="button" class="copy" data-copy="prompt">Copy</button></div>
+  </div>
+</section>
+
+<div class="sky" id="hero">
+  <div class="skybar m"><span>{{NOW}}</span><span>{{SESSIONS_TODAY}} sessions today</span></div>
+  <canvas id="sky" role="img" aria-label="{{SKY_LABEL}}"></canvas>
+  <div class="card" id="card" aria-hidden="true"></div>
+</div>
+
+<section class="wrap sec" id="limits">
+  <div class="grid inst" id="inst">
+    <div class="readout">
+      <div class="rlab m"><span id="rname">{{LEAD_TITLE}}</span><span>{{NOW}}</span></div>
+      <div class="num" id="num" role="img" aria-label="{{LEAD_LEFT}} percent left">{{DIGITS}}<span class="pct" aria-hidden="true">%<small>left</small></span></div>
+      <div class="fc{{LEAD_HOT}}" id="fc"><span class="w" id="fw">{{LEAD_CLAIM}}</span><span class="r" id="fr">{{LEAD_RESETS}}</span></div>
+      <p class="sr" id="said" aria-live="polite"></p>
+    </div>
+    <ol class="wins" id="wins">
+      {{WINS}}
+    </ol>
+  </div>
+</section>
+
+<section class="band" id="agents">
+  <div class="wrap" id="black">
+    <div class="grid">
+      <h2 class="lede">Agents read the same numbers as JSON and save dashboard views over MCP.</h2>
+    </div>
+    <div class="grid">
+      <div class="term" id="term">
+        {{TERM}}
+      </div>
+      <div class="view">
+        <div class="vh"><h3>{{VIEW_TITLE}}</h3><span class="m">Saved view</span></div>
+        <div><div class="tot tab">{{VIEW_TOTAL}}</div><div class="m sub">This week at API prices{{VIEW_NOTE}}</div></div>
+        <div class="bars">{{VIEW_PARTS}}</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="wrap sec" id="computers">
+  <table class="tbl">
+    <thead><tr class="tr th m"><th scope="col" class="c1">Computer</th><th scope="col" class="c2">System</th><th scope="col" class="c3">State</th><th scope="col" class="c4">Running</th><th scope="col" class="c5 big">Tokens today</th><th scope="col" class="c6">Last read</th></tr></thead>
+    <tbody>
+    {{ROWS}}
+    </tbody>
+    <tfoot><tr class="tr sum"><th scope="row" class="c1">All</th><td class="c2"></td><td class="c3"></td><td class="c4 big tab">{{ALL_RUNNING}}</td><td class="c5 big tab">{{ALL_TOKENS}}</td><td class="c6 m">{{ALL_NOTE}}</td></tr></tfoot>
+  </table>
+</section>
+
+<section class="wrap sec" id="week">
+  <div class="wk m"><h2>{{WEEK_SPAN}}</h2><span>Every computer</span></div>
+  <div class="grid kpis">
+    {{FIGURES}}
+  </div>
+  <div class="chart">
+    <div class="ch m">Last {{CHART_DAYS}} days</div>
+    <div class="days" style="--n:{{CHART_DAYS}}" role="img" aria-label="{{CHART_LABEL}}">
+      {{DAYS}}
+    </div>
+    <div class="legend m"><span><i class="g"></i>Spend</span><span><i></i>Commits on main</span></div>
+  </div>
+</section>
+
+<section class="wrap sec install grid" id="install">
+  <h2 class="lab m">Install</h2>
+  <div class="ask"><code id="prompt2">{{PROMPT}}</code><button type="button" class="copy" data-copy="prompt2">Copy</button></div>
+  <div class="hand"><span class="m">Or in a terminal</span>
+<pre><span class="p">$ </span>git clone https://github.com/ScribleSean/observatory
+<span class="p">$ </span>cd observatory &amp;&amp; npm run setup</pre></div>
+</section>
+</main>
+
+<footer class="wrap"><div class="foot">
+  <a class="brand" href="#top"><svg aria-hidden="true"><use href="#mark"/></svg>Observatory</a>
+  <a href="https://github.com/ScribleSean/observatory">GitHub</a>
+</div></footer>
+
+<script type="application/json" id="data">{{DATA}}</script>
+<script>
+{{SCRIPT}}
+</script>
+</body>
+</html>

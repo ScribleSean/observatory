@@ -8,7 +8,7 @@ A menu bar app and local dashboard that shows where your Claude Code and Codex u
 
 It reads records your tools already keep on your computer. It has no account, no hosted service and no telemetry, and nothing in it calls a model. It only watches: it does not start, stop or answer an agent, and it does not change the tools it reads. It runs on a Mac, a Windows PC, a Linux computer or any mix of them.
 
-Try the dashboard with fictional data: [observatory.arackal.org](https://observatory.arackal.org/).
+See it at [observatory.arackal.org](https://observatory.arackal.org/), or try the dashboard with fictional data in the [live demo](https://observatory.arackal.org/demo/).
 
 ## What you see
 
@@ -39,6 +39,7 @@ npm run setup
 Setup writes a settings file, builds the dashboard and the menu bar app (a tray app on Windows) inside the folder, and starts it now and at login. Click the telescope, then **Open dashboard**. The dashboard runs at http://127.0.0.1:5601, listens on 127.0.0.1 only and accepts only GET and HEAD requests.
 
 - Preview what setup will do: `npm run setup -- --dry-run`.
+- Agents: setup asks no questions, so an agent can run it. On a Mac without the Xcode Command Line Tools, `xcode-select --install` opens a dialog the person has to accept first.
 - Update: `npm run update`. It fast-forwards, keeps your own changes saved with `npm run patch:save -- <name>`, and runs setup again. Add `-- --dry-run` to see what would change first. [Updating](docs/UPDATING.md) has the patch workflow, exit codes and steps a coding agent can follow.
 - Remove: `npm run setup -- --remove`, then delete the folder. History stays in `~/Library/Application Support/Observatory` on a Mac and `%LOCALAPPDATA%\Observatory` on Windows until you delete it.
 - On Linux, setup installs a systemd user timer that collects every five minutes and builds no app.
