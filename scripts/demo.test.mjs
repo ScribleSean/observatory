@@ -136,8 +136,11 @@ test('the landing page is complete without JavaScript and links to the demo besi
   assert.doesNotMatch(html,/\{\{[A-Z_]+\}\}/,'every placeholder is filled');
   assert.doesNotMatch(html,/(src|href)="\//,'no absolute path, so it works under a subpath');
   assert.match(html,/href="\.\/demo\/"/);
-  assert.match(html,/<h1>Know what your agents have left\.<\/h1>/,'the headline is written into the page');
-  assert.match(html,/<canvas id="sky" role="img" aria-label="Each plan limit is an orbit[^"]+"/,'the sky says in words what it draws');
+  assert.match(html,/<h1>See how much of each plan limit is left\.<\/h1>/,'the headline is written into the page');
+  // Every figure is written in final: an entrance only animates toward what is already there.
+  for (const [,text,final] of html.matchAll(/data-text="([^"]*)">([^<]*)</g)) assert.equal(final,text,`the page shows ${text}, not a starting value`);
+  assert.match(html,/<span class="digit">4<\/span><span class="digit">0<\/span>/,'the readout is written as 40');
+  assert.match(html,/<canvas id="sky" role="img" aria-label="Orbit chart of plan limits\.[^"]+"/,'the sky says in words what it draws');
   const sky=html.match(/<canvas id="sky" role="img" aria-label="([^"]+)"/)[1];
   assert.match(sky,/Claude Code weekly, 40% left, may run out Fri 2\u00a0?\s?PM|Claude Code weekly, 40% left, may run out Fri 2 PM/,'the sky names the rings with a reading');
   assert.doesNotMatch(sky,/Not reported|has no plan|Off/i,'and leaves out the ones without one, as the drawing does');

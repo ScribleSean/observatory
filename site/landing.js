@@ -278,6 +278,8 @@
     const padded = String(left).padStart(digits.length, ' ');
     digits.forEach((digit, index) => { const value = padded[index] === ' ' ? 10 : Number(padded[index]); digit.firstChild.style.transform = `translate3d(0,${-value * 0.8}em,0)`; });
   };
+  // The strips start on the final digits, so the page never shows a wrong number; only an entrance rolls them from zero.
+  roll(data.limits[data.lead].left);
   const numeric = data.limits.map((limit, index) => limit.left === null ? -1 : index).filter(index => index >= 0);
   let current = data.lead, swapTimer = 0;
   function show(index, { instant = false } = {}) {
@@ -314,44 +316,62 @@
   on(wins, 'focusin', pick);
   on(wins, 'click', pick);
 
-  /* ---------- Reveals: each section starts its motion the first time it scrolls in ---------- */
-  const black = $('black'), spent = $('spent');
-  const rises = ['computers', 'shipped', 'spent'].map($);
-  const counters = [...document.querySelectorAll('.kpis .v[data-to]')];
+  /* ---------- Entrances ----------
+     The page is written with every final figure in place, and an entrance only ever runs inside animation frames: the
+     first frame sets the starting state, two frames later the section moves to its final state. With no frames (a
+     background tab, a paused page), with reduced motion or with no script, nothing moves and the final figures stay. A
+     page hidden part way through finishes at once. */
+  const black = $('black'), table = $('computers'), week = $('week');
+  const counters = [...week.querySelectorAll('[data-to]')];
   const unit = (kind, value) => {
     if (kind === 'usd') return `$${Math.round(value).toLocaleString('en-US')}`;
     if (kind === 'compact') return value >= 1e9 ? `${Math.round(value / 1e9)}B` : value >= 1e6 ? `${Math.round(value / 1e6)}M` : `${Math.round(value / 1e3)}K`;
-    if (kind === 'duration') { const minutes = Math.round(value / 60); return `${Math.floor(minutes / 60)}h ${minutes % 60}m`; }
     return Math.round(value).toLocaleString('en-US');
   };
+  let epoch = 0;
+  const enter = (target, start, go) => requestAnimationFrame(() => {
+    if (document.hidden || frozen()) return;
+    const at = epoch;
+    target.classList.add('from');
+    start();
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (at !== epoch) return; target.classList.toggle('from', false); go(at); }));
+  });
   // Counts up on the frame clock, so it takes the same time at any frame rate, and ends on the dashboard's own text.
-  const countUp = cells => {
-    const start = performance.now(), length = 1400;
+  const countUp = (cells, at) => {
+    const begin = performance.now(), length = 1400;
     const step = now => {
-      const k = Math.min(1, (now - start) / length), eased = 1 - (1 - k) ** 3;
+      if (at !== epoch) return;
+      const k = Math.min(1, (now - begin) / length), eased = 1 - (1 - k) ** 3;
       for (const cell of cells) cell.textContent = k < 1 ? unit(cell.dataset.kind, Number(cell.dataset.to) * eased) : cell.dataset.text;
       if (k < 1) requestAnimationFrame(step);
     };
     requestAnimationFrame(step);
   };
   const reveal = target => {
-    if (target === inst) { rolled = true; inst.classList.remove('armed'); show(data.lead, { instant: true }); schedule(); return; }
-    if (target === black) {
-      const rows = [...black.querySelectorAll('.term .row')];
-      rows.forEach((row, index) => setTimeout(() => row.classList.add('in'), 200 + index * 240));
-      setTimeout(() => black.classList.remove('typing'), 200 + rows.length * 240);
+    if (target === inst) {
+      enter(inst, () => roll(0), () => { roll(data.limits[data.lead].left); rolled = true; schedule(); });
       return;
     }
-    target.querySelectorAll('.tbl .tr:not(.th), .kpis>div').forEach((cell, index) => { cell.style.transitionDelay = `${index * 70}ms`; });
-    target.classList.remove('rise', 'armed');
-    const cells = counters.filter(cell => target.contains(cell));
-    if (cells.length) countUp(cells);
+    if (target === black) {
+      enter(black, () => black.classList.add('typing'), at => {
+        const rows = [...black.querySelectorAll('.term .row')];
+        rows.forEach((row, index) => setTimeout(() => { if (at === epoch) row.classList.add('in'); }, 120 + index * 200));
+        setTimeout(() => { if (at === epoch) black.classList.toggle('typing', false); }, 120 + rows.length * 200);
+      });
+      return;
+    }
+    if (target === table) {
+      enter(table, () => {}, () => table.querySelectorAll('.tr:not(.th)').forEach((row, index) => { row.style.transitionDelay = `${index * 80}ms`; }));
+      return;
+    }
+    if (target === week) enter(week, () => { for (const cell of counters) cell.textContent = unit(cell.dataset.kind, 0); }, at => countUp(counters, at));
   };
+  // Every section to its final state, at once.
   const finish = () => {
-    black.classList.remove('typing');
-    for (const section of rises) section.classList.remove('rise', 'armed');
+    epoch++;
+    for (const target of [inst, black, table, week]) for (const name of ['from', 'typing', 'swap']) target.classList.toggle(name, false);
+    for (const row of black.querySelectorAll('.term .row')) row.classList.add('in');
     for (const cell of counters) cell.textContent = cell.dataset.text;
-    inst.classList.remove('armed', 'swap');
     rolled = true;
     show(data.lead, { instant: true });
     for (let at = 0; at < rings.length; at++) glows[at] = targets[at];
@@ -370,24 +390,14 @@
   /* ---------- Start ---------- */
   redraw();
   if (frozen()) finish();
-  else {
-    black.classList.add('typing');
-    for (const section of rises) section.classList.add('rise');
-    spent.classList.add('armed');
-    for (const cell of counters) cell.textContent = unit(cell.dataset.kind, 0);
-    inst.classList.add('armed');
-    roll(0);
-  }
   if (typeof IntersectionObserver === 'function') {
     new IntersectionObserver(entries => { skyVisible = entries.some(entry => entry.isIntersecting); wake(); }).observe(hero);
     new IntersectionObserver(entries => { instVisible = entries.some(entry => entry.isIntersecting); schedule(); }).observe(inst);
-    if (!frozen()) {
-      const once = new IntersectionObserver(entries => {
-        for (const entry of entries) if (entry.isIntersecting) { once.unobserve(entry.target); reveal(entry.target); }
-      }, { threshold: 0.25 });
-      for (const target of [inst, black, ...rises]) once.observe(target);
-    }
-  } else { instVisible = true; if (!frozen()) for (const target of [inst, black, ...rises]) reveal(target); }
+    const once = new IntersectionObserver(entries => {
+      for (const entry of entries) if (entry.isIntersecting) { once.unobserve(entry.target); if (!frozen()) reveal(entry.target); }
+    }, { threshold: 0.2 });
+    for (const target of [inst, black, table, week]) once.observe(target);
+  } else { instVisible = true; rolled = true; }
   wake();
 
   // A new size is drawn in the same frame, so the sky never shows stretched or blank.
@@ -398,7 +408,7 @@
     document.fonts.ready.then(redraw, () => {});
     on(document.fonts, 'loadingdone', redraw);
   }
-  on(document, 'visibilitychange', () => { html.classList.toggle('paused', document.hidden); wake(); schedule(); });
+  on(document, 'visibilitychange', () => { html.classList.toggle('paused', document.hidden); if (document.hidden) finish(); wake(); schedule(); });
   const settle = () => { if (frozen()) { clearTimeout(cycleTimer); finish(); } else { wake(); schedule(); } };
   new MutationObserver(settle).observe(html, { attributes: true, attributeFilter: ['class'] });
   on(reduce, 'change', settle);

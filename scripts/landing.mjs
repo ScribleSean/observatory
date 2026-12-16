@@ -104,20 +104,16 @@ export function landingData(combined=demoSnapshot(),now=snapshotNow(combined)) {
   const weekday=date=>new Intl.DateTimeFormat('en-US',{timeZone:'UTC',weekday:'short'}).format(Date.parse(`${date}T12:00:00Z`));
   const figure=key=>metric(combined,key,scope,{now});
   const byDevice=value=>(value.breakdowns?.device??[]).map(part=>`${part.label} ${part.text}`).join(' · ');
-  const onMain=figure('onMain'), merged=figure('merged'), sessions=figure('sessions'), subagents=figure('subagents');
-  const spend=figure('spend'), tokens=figure('tokens'), screen=figure('screenTime');
+  const onMain=figure('onMain'), sessions=figure('sessions'), spend=figure('spend'), tokens=figure('tokens');
   const sum=value=>value.sumLabel?`${byDevice(value)}, ${value.sumLabel}`:byDevice(value);
-  const shipped=[
-    {value:onMain.value,text:String(onMain.value),kind:'int',label:'Commits on main',sub:`of ${onMain.of} commits`},
-    {value:merged.value,text:merged.text,kind:'int',label:'Merged',sub:byDevice(merged)},
-    {value:sessions.value,text:sessions.text,kind:'int',label:'Sessions',sub:`on ${scope.devices.length} computers`},
-    {value:subagents.value,text:subagents.text,kind:'int',label:'Subagents',sub:byDevice(subagents)},
-  ];
-  const spent=[
+  // One row of this week's figures: what it cost and what it produced.
+  const figures=[
     {value:spend.value,text:spend.text,kind:'usd',label:'Spend at API prices',sub:byDevice(spend)},
     {value:tokens.value,text:tokens.text,kind:'compact',label:'Tokens',sub:sum(tokens)},
-    {value:screen.value,text:screen.text,kind:'duration',label:'Screen time',sub:sum(screen)},
+    {value:onMain.value,text:String(onMain.value),kind:'int',label:'Commits on main',sub:`of ${onMain.of} commits`},
+    {value:sessions.value,text:sessions.text,kind:'int',label:'Sessions',sub:`on ${scope.devices.length} computers`},
   ];
+
   // Spend and commits on main for each of the last days, each day as the dashboard's day view reads it.
   const days=Array.from({length:CHART_DAYS},(_,index)=>{
     const date=dateIn(timeZone,now-(CHART_DAYS-1-index)*DAY), day={...scope,range:{unit:'day',anchor:date}};
@@ -132,7 +128,7 @@ export function landingData(combined=demoSnapshot(),now=snapshotNow(combined)) {
   // The saved view as the dashboard draws it.
   const repos=resolveBlock('Breakdown',SAMPLE_VIEW.spec.elements.repos.props,combined,scope,{now});
 
-  return {nowLabel,limits,lead,rings,bodies,sessionsToday:bodies.length,computers,all,shipped,spent,days,statusExcerpt,
+  return {nowLabel,limits,lead,rings,bodies,sessionsToday:bodies.length,computers,all,figures,days,statusExcerpt,
     view:{title:SAMPLE_VIEW.title,total:repos.total.text,parts:repos.parts.map(part=>({label:part.label,text:part.text,share:part.share})),
       block:SAMPLE_VIEW.spec.elements.repos.type,metric:SAMPLE_VIEW.spec.elements.repos.props.metric,dim:SAMPLE_VIEW.spec.elements.repos.props.dim},
     week:{first:weekday(period.first),last:weekday(period.last)}};
@@ -171,10 +167,10 @@ export function renderLanding(combined=demoSnapshot()) {
     ['',`<span class="o">title  <span class="k">${quoted(view.title)}</span></span>`],
     ['',`<span class="o">block  <span class="k">${escape(view.block)}</span>  metric <span class="k">${escape(view.metric)}</span>  dim <span class="k">${escape(view.dim)}</span></span>`],
     null,
-    ['mcp','<span class="k">saved. A view holds queries, not numbers. <span class="caret"></span></span>'],
+    ['mcp',`<span class="k">saved ${escape(SAMPLE_VIEW.id)} <span class="caret"></span></span>`],
   ].map(line=>line?`<div class="row"><span class="who">${line[0]}</span>${line[1]}</div>`:'<div class="gap"></div>').join('\n        ');
   const fill={
-    SKY_LABEL:escape(`Each plan limit is an orbit around the star: ${data.rings.filter(ring=>ring.used!==null).map(ring=>[ring.name,ring.figure.toLowerCase(),ring.phrase].filter(Boolean).join(', ')).join('. ')}. Today's ${data.sessionsToday} sessions move along them, sized by tokens.`),
+    SKY_LABEL:escape(`Orbit chart of plan limits. ${data.rings.filter(ring=>ring.used!==null).map(ring=>[ring.name,ring.figure.toLowerCase(),ring.phrase].filter(Boolean).join(', ')).join('. ')}. Today's ${data.sessionsToday} sessions are dots on the orbits, sized by tokens.`),
     PROMPT:escape(SETUP_PROMPT),
     SESSIONS_TODAY:String(data.sessionsToday),
     LEAD_TITLE:escape(lead.title),NOW:keep(data.nowLabel),LEAD_LEFT:String(lead.left),
@@ -186,8 +182,8 @@ export function renderLanding(combined=demoSnapshot()) {
     ROWS:data.computers.map(row).join('\n    '),
     ALL_RUNNING:String(data.all.running),ALL_TOKENS:escape(data.all.tokens),ALL_NOTE:escape(data.all.note),
     CHART_DAYS:String(CHART_DAYS),
-    WEEK_SPAN:escape(`${data.week.first} to ${data.week.last}`),
-    SHIPPED:data.shipped.map(kpi).join('\n    '),SPENT:data.spent.map(kpi).join('\n    '),
+    WEEK_SPAN:escape(`This week, ${data.week.first} to ${data.week.last}`),
+    FIGURES:data.figures.map(kpi).join('\n    '),
     DAYS:data.days.map(day).join('\n      '),
     CHART_LABEL:escape(`Spend and commits on main, each of the last ${CHART_DAYS} days: ${data.days.map(item=>`${item.today?'today':item.label} ${item.spendText} and ${item.onMain}`).join(', ')}.`),
     DATA:JSON.stringify({limits:data.limits.map(({left,title,claim,resets,hot,figure})=>({left,title,claim,resets,hot,figure})),lead:data.limits.indexOf(lead),rings:data.rings,bodies:data.bodies}).replace(/</g,'\\u003c'),
