@@ -8,7 +8,7 @@ import { glanceView, windowShort } from '../lib/glance-view.mjs';
 const HOUR = 3600000;
 const now = Date.parse('2026-12-16T12:50:00Z'); // Wednesday, 7:50 AM in New York
 const timeZone = 'America/New_York';
-const iso = at => new Date(at).toISOString();
+const iso = at => at === null ? null : new Date(at).toISOString();
 const fiveHour = now + 4 * HOUR, week = now + 58 * HOUR;
 const win = (windowId, status, remaining, resetsAt, extra = {}) => ({ windowId, window: windowId, status, remaining, resetsAt: iso(resetsAt),
   runoutAt: null, earliestAt: null, latestAt: null, ratePerHour: 1, confidence: 'high', ...extra });
@@ -111,4 +111,31 @@ test('the panel lists every provider and every window, marks each binding window
   assert.equal(quiet.providers[1].note, 'Off in settings');
   assert.equal(quiet.providers[0].binding, 'seven_day');
   assert.equal(quiet.providers[0].windows[0].percent, 'Unknown');
+});
+
+test('the headline speaks for the same window as the icon, even where the stored lead engine differs', () => {
+  // Both providers spent: the stored lead (forecast.scarce) is the one back soonest, the icon the one out longest.
+  const out = combined({ claude: [['out', 0, fiveHour], ['room', 55, week]], codex: [['room', 90, fiveHour], ['out', 0, week]] });
+  out.glance.forecast.scarce = { engine: 'claude', name: 'Claude', remaining: 0, status: 'out', window: '5-hour', windowId: 'five_hour' };
+  const spent = glanceView(out, { now, timeZone });
+  assert.equal(spent.icon.readout[0].label, 'Codex weekly');
+  assert.equal(spent.headline.engine, 'codex');
+  assert.equal(spent.headline.used, '100% of the week used');
+  assert.equal(spent.headline.tone, 'out');
+  assert.match(spent.headline.text, /^Codex/);
+  assert.equal(spent.headline.resets, out.glance.forecast.windows.find(window => window.engine === 'codex' && window.windowId === 'secondary').resets);
+  // A window too new to forecast ranks first for the stored lead, but the window with less left binds.
+  const early = combined({ claude: [['early', 97, fiveHour], ['room', 90, week]], codex: [['room', 60, fiveHour], ['room', 30, week]] });
+  early.glance.forecast.scarce = { engine: 'claude', name: 'Claude', remaining: 97, status: 'early', window: '5-hour', windowId: 'five_hour' };
+  const view = glanceView(early, { now, timeZone });
+  assert.equal(view.icon.readout[0].label, 'Codex weekly');
+  assert.deepEqual([view.headline.engine, view.headline.tone, view.headline.used, view.headline.fraction], ['codex', 'room', '70% of the week used', 0.7]);
+  assert.doesNotMatch(view.headline.text, /Too early/);
+});
+
+test('a spent window with no reset time still binds', () => {
+  const view = glanceView(combined({ claude: [['room', 60, fiveHour], ['room', 55, week]], codex: [['out', 0, null], ['room', 80, week]] }), { now, timeZone });
+  assert.equal(view.providers[1].binding, 'primary');
+  assert.equal(view.icon.readout[0].label, 'Codex 5-hour');
+  assert.equal(view.icon.text, '100%');
 });

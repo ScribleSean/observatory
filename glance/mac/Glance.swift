@@ -1348,35 +1348,62 @@ final class Glance: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
 
   // The page is opened only once the server answers with it. A server that answers anything else (Not found, because
-  // the folder the app was set up from lost its build) is never opened: the app says what to run instead.
+  // the folder the app was set up from lost its build) is never opened: the app says what to run instead. While one
+  // open is under way another click does nothing. The wait is openTries probes, openEvery apart, each given at most a
+  // second: about 10 seconds when nothing listens on the port, and 30 at worst.
   static let openTries = 20
   static let openEvery: TimeInterval = 0.5
+  var opening = false
 
   func openDashboard() {
-    guard let settings, let url = URL(string: "http://127.0.0.1:\(settings.port)/") else { return }
+    guard !opening, let settings, let url = URL(string: "http://127.0.0.1:\(settings.port)/") else { return }
     let page = URL(fileURLWithPath: settings.repo).appendingPathComponent("dist/dashboard/index.html")
     guard FileManager.default.fileExists(atPath: page.path) else {
       dashboardProblem("The dashboard is not built in \(settings.repo). Run npm run setup there again.")
       return
     }
+    opening = true
     reachable(url) { [weak self] up in
       guard let self else { return }
-      if up { NSWorkspace.shared.open(url); return }
-      // Its own server is running but not answering with the page: start it again.
-      if self.server?.isRunning == true { self.server?.terminate(); self.server = nil }
-      self.server = self.node([settings.repo + "/serve-local.mjs", "--with-parent"]) { [weak self] finished in
-        if self?.server === finished { self?.server = nil }
+      if up { self.opened(url); return }
+      let start = { [weak self] in
+        guard let self else { return }
+        self.server = self.node([settings.repo + "/serve-local.mjs", "--with-parent"]) { [weak self] finished in
+          if self?.server === finished { self?.server = nil }
+        }
+        self.openWhenUp(url, tries: Self.openTries, port: settings.port)
       }
-      self.openWhenUp(url, tries: Self.openTries, port: settings.port)
+      // Its own server is running but not answering with the page: start a new one once the old one has let go of the port.
+      if let old = self.server, old.isRunning {
+        old.terminationHandler = { [weak self] _ in
+          DispatchQueue.main.async {
+            if self?.server === old { self?.server = nil }
+            start()
+          }
+        }
+        old.terminate()
+      } else {
+        start()
+      }
     }
+  }
+
+  func opened(_ url: URL) {
+    opening = false
+    NSWorkspace.shared.open(url)
   }
 
   func openWhenUp(_ url: URL, tries: Int, port: Int) {
     reachable(url) { [weak self] up in
       guard let self else { return }
-      if up { NSWorkspace.shared.open(url); return }
+      if up { self.opened(url); return }
       if tries <= 1 {
-        self.dashboardProblem("Nothing on port \(port) answers with the dashboard. Another program may be using the port. Quit it, or run npm run setup again.")
+        self.opening = false
+        // A server that is still running answered with something other than the page. One that already stopped could
+        // not start, most often because another program holds the port.
+        self.dashboardProblem(self.nodeMissing ? "Node was not found. Run npm run setup again."
+          : self.server?.isRunning == true ? "The dashboard server on port \(port) did not answer with the page. Run npm run setup again."
+          : "The dashboard server stopped right after it started. Another program may be using port \(port). Quit it, or run npm run setup again.")
         return
       }
       DispatchQueue.main.asyncAfter(deadline: .now() + Self.openEvery) { self.openWhenUp(url, tries: tries - 1, port: port) }

@@ -81,10 +81,14 @@ const joined = say => say ? [say.lead, say.when, say.tail].filter(Boolean).join(
 const STATUS_WINDOW = { 10080: 'weekly', 300: 'five_hour' };
 
 /** The round 2 Limits view, its "Limits now" block and the Overview lead with the menu bar's line, in the same words. */
-function agreeRound2({ limits, limitsNow, overview, glance }) {
-  assert.equal(limits.headline, glance.headline.text, 'round 2 Limits view');
-  assert.equal(limitsNow.headline, glance.headline.text, 'round 2 Limits now');
-  assert.equal(overview.limitsHeadline, glance.headline.text, 'round 2 Overview');
+// The dashboard's headlines lead with the stored lead engine (forecast.scarce). The menu bar headline leads with the
+// binding window the icon follows, so it says the same words whenever that window is the lead engine's.
+function agreeRound2({ limits, limitsNow, overview, glance, stored }) {
+  assert.equal(limitsNow.headline, limits.headline, 'round 2 Limits now');
+  assert.equal(overview.limitsHeadline, limits.headline, 'round 2 Overview');
+  const scarce = stored.scarce, lead = glance.icon.readout?.[0];
+  if (!lead || (scarce && lead.engine === scarce.engine && lead.windowId === scarce.windowId))
+    assert.equal(limits.headline, glance.headline.text, 'round 2 Limits view');
 }
 
 function agree(combined) {
@@ -262,9 +266,12 @@ test('an early Codex window reads the same on every surface, with the default Co
   agreeRound2(all);
   const engine = stored.engines.find(row => row.engine === 'codex'), window = stored.windows.find(row => row.windowId === 'primary');
   assert.deepEqual([engine.status, engine.headline, window.headline], ['early', early, early]);
-  // The early engine is the one-number spot over Claude's room, so it leads the menu bar, tray and status.
+  // The early engine is the one-number spot over Claude's room, so it leads the dashboard, tray and status. The menu
+  // bar follows the window with the least left, the Claude week, and its headline says that window's words.
   assert.equal(stored.scarce.engine, 'codex');
-  assert.equal(glance.headline.text, early);
+  assert.equal(limits.headline, early);
+  assert.equal(glance.icon.readout[0].windowId, 'seven_day');
+  assert.equal(glance.headline.text, stored.windows.find(row => row.engine === 'claude' && row.windowId === 'seven_day').headline);
   assert.equal(all.tray[0], stored.sentence);
   assert.ok(stored.sentence.startsWith(`${early}.`), stored.sentence);
   assert.equal(status.forecast.sentence, stored.sentence);

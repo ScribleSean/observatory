@@ -122,9 +122,13 @@ test('the Mac app opens the dashboard only once it answers 200, and says what to
   const swift=await readFile(new URL('../glance/mac/Glance.swift',import.meta.url),'utf8');
   const open=swift.slice(swift.indexOf('func openDashboard()'),swift.indexOf('func reachable('));
   assert.match(open,/appendingPathComponent\("dist\/dashboard\/index\.html"\)/,'checks the build before starting a server');
-  // Every NSWorkspace open sits behind a reachable() answer of 200, never behind a fixed wait.
-  assert.equal((open.match(/NSWorkspace\.shared\.open\(url\)/g) ?? []).length,2);
-  assert.equal((open.match(/if up \{ NSWorkspace\.shared\.open\(url\); return \}/g) ?? []).length,2);
+  // Every open sits behind a reachable() answer of 200, never behind a fixed wait, and one open runs at a time.
+  assert.equal((open.match(/NSWorkspace\.shared\.open\(url\)/g) ?? []).length,1);
+  assert.match(open,/func opened\(_ url: URL\) \{\n\s+opening = false\n\s+NSWorkspace\.shared\.open\(url\)/);
+  assert.equal((open.match(/if up \{ self\.opened\(url\); return \}/g) ?? []).length,2);
+  assert.match(open,/guard !opening, let settings/);
+  // A replacement server starts only once the old one has exited and freed the port.
+  assert.match(open,/old\.terminationHandler = \{[\s\S]*?start\(\)[\s\S]*?\}\n\s+old\.terminate\(\)/);
   assert.doesNotMatch(open,/asyncAfter\(deadline: \.now\(\) \+ 1\) \{ NSWorkspace/);
   assert.match(open,/dashboardProblem\(/);
   assert.match(swift,/let up = \(response as\? HTTPURLResponse\)\?\.statusCode == 200/);
