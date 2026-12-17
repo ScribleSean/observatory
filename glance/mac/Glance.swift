@@ -27,8 +27,8 @@ struct LimitRow: Identifiable, Equatable {
   var label: String { [name, percent == "Unknown" || percent == "Off" ? percent : "\(percent) used", resets.map { "resets \($0)" }, asOf].compactMap { $0 }.joined(separator: ", ") }
 }
 
-// One number of the readout (glance.json "icon.readout", lib/glance-view.mjs): the week for all models, then each
-// model's week, then the 5-hour window. The menu bar item and the top of the panel both lead with these.
+// One number of the readout (glance.json "icon.readout", lib/glance-view.mjs): the limit closest to running out
+// across every provider, named by provider and window. The menu bar item and the top of the panel both lead with it.
 struct Reading: Identifiable, Equatable {
   let id: String
   let label: String
@@ -36,7 +36,32 @@ struct Reading: Identifiable, Equatable {
   let percent: Double?
   let text: String
   let tone: String
+  // "Claude", drawn over the window's short name ("5h") beside the number in the menu bar. Empty in an older glance.json.
+  var provider = ""
+  var engine = ""
   var words: String { text.hasSuffix("%") ? "\(label) \(text) used" : "\(label) \(text)" }
+}
+
+// One window of a provider (glance.json "providers", lib/glance-view.mjs). The binding one runs out first at the
+// current pace and is highlighted.
+struct WindowRow: Identifiable, Equatable {
+  let id: String
+  let window: String
+  let fraction: Double?
+  let percent: String
+  let resets: String?
+  let tone: String
+  let asOf: String?
+  let binding: Bool
+  var label: String { [window, percent == "Unknown" || percent == "Off" ? percent : "\(percent) used", resets.map { "resets \($0)" }, asOf, binding ? "runs out first" : nil].compactMap { $0 }.joined(separator: ", ") }
+}
+
+// Every provider, with each window it has, or one short phrase when Observatory reads no limit for it.
+struct ProviderRow: Identifiable, Equatable {
+  let id: String
+  let name: String
+  let note: String?
+  let windows: [WindowRow]
 }
 
 struct SessionRow: Identifiable, Equatable {
@@ -92,6 +117,8 @@ struct PanelState: Equatable {
   var barText: String?
   var ring: Double?
   var limits: [LimitRow] = []
+  // Empty with an older glance.json: the panel then lists the limits as before.
+  var providers: [ProviderRow] = []
   var runningTitle: String?
   var runningSummary: String?
   var sessions: [SessionRow] = []
@@ -140,11 +167,11 @@ struct PanelState: Equatable {
     if old, let stale = iconStale { return (.stale, stale.fraction, stale.text, stale.tip) }
     return (icon, iconFraction, iconText, iconTip)
   }
-  var empty: Bool { headline == nil && limits.isEmpty }
+  var empty: Bool { headline == nil && limits.isEmpty && providers.allSatisfy { $0.windows.isEmpty } }
 
   // The readout to draw now. Once glance.json is older than a snapshot may be, every number is an old reading.
   var shownReadout: [Reading] {
-    old ? readout.map { Reading(id: $0.id, label: $0.label, short: $0.short, percent: $0.percent, text: $0.text, tone: "muted") } : readout
+    old ? readout.map { Reading(id: $0.id, label: $0.label, short: $0.short, percent: $0.percent, text: $0.text, tone: "muted", provider: $0.provider, engine: $0.engine) } : readout
   }
 
   // The limit row a reading stands for, when the reading says everything the row would: a Claude row whose name holds
@@ -236,7 +263,17 @@ struct PanelState: Equatable {
       guard let id = row["id"] as? String, let label = row["label"] as? String else { return nil }
       let percent = number(row["percent"])
       return Reading(id: id, label: label, short: row["short"] as? String ?? label, percent: percent,
-                     text: row["text"] as? String ?? "Unknown", tone: row["tone"] as? String ?? "muted")
+                     text: row["text"] as? String ?? "Unknown", tone: row["tone"] as? String ?? "muted",
+                     provider: row["provider"] as? String ?? "", engine: row["engine"] as? String ?? "")
+    }
+    state.providers = (json["providers"] as? [[String: Any]] ?? []).compactMap { row in
+      guard let id = row["engine"] as? String, let name = row["name"] as? String else { return nil }
+      let windows = (row["windows"] as? [[String: Any]] ?? []).enumerated().map { index, window in
+        WindowRow(id: "\(index)", window: window["window"] as? String ?? "Unknown", fraction: share(window["fraction"]),
+                  percent: window["percent"] as? String ?? "Unknown", resets: window["resets"] as? String,
+                  tone: window["tone"] as? String ?? "muted", asOf: window["asOf"] as? String, binding: window["binding"] as? Bool == true)
+      }
+      return ProviderRow(id: id, name: name, note: row["note"] as? String, windows: windows)
     }
     if let sign = json["signIn"] as? [String: Any], let text = sign["text"] as? String {
       state.signIn = SignInRow(here: sign["here"] as? Bool == true, text: text, button: sign["button"] as? String ?? SignInRow.fallback.button,
@@ -387,8 +424,9 @@ struct PanelView: View {
     return state.old ? palette.muted : engine.status == "out" ? palette.error : engine.status == "runs-out" ? palette.warning : palette.provider(engine.id)
   }
 
-  func limitTone(_ row: LimitRow, _ palette: Palette) -> Color {
-    row.tone == "out" ? palette.error : row.tone == "low" ? palette.warning : row.tone == "muted" ? palette.muted : palette.text
+  func limitTone(_ row: LimitRow, _ palette: Palette) -> Color { toneColor(row.tone, palette) }
+  func toneColor(_ tone: String, _ palette: Palette) -> Color {
+    tone == "out" ? palette.error : tone == "low" ? palette.warning : tone == "muted" ? palette.muted : palette.text
   }
 
   func bar(_ fraction: Double?, _ color: Color, _ palette: Palette, height: CGFloat) -> some View {
@@ -454,7 +492,7 @@ struct PanelView: View {
       }
       .accessibilityElement(children: .combine)
     } else {
-      // The numbers lead: the week, each model's week and the 5-hour window. The reset and the forecast follow.
+      // The number leads: the limit closest to running out. The reset and the forecast follow.
       VStack(alignment: .leading, spacing: 9) {
         readoutView(state, palette)
         VStack(alignment: .leading, spacing: 4) {
@@ -467,7 +505,10 @@ struct PanelView: View {
     }
     signInView(state, palette)
     let limits = state.listed
-    if !limits.isEmpty {
+    if !state.providers.isEmpty {
+      Divider()
+      providersView(state, palette)
+    } else if !limits.isEmpty {
       Divider()
       // One line per limit, in a grid so the bars, values and resets line up and each column is as wide as its longest
       // text. When that does not fit the panel (long values or large text), each limit takes two lines instead: its
@@ -562,6 +603,97 @@ struct PanelView: View {
     }
   }
 
+  // The marker before a provider's binding window, or the same space empty.
+  @ViewBuilder func marker(_ window: WindowRow, _ engine: String, _ palette: Palette) -> some View {
+    if window.binding {
+      Image(systemName: "arrowtriangle.right.fill").font(font(7)).foregroundStyle(palette.provider(engine)).frame(width: 7, height: 7)
+    } else {
+      Color.clear.frame(width: 7, height: 7)
+    }
+  }
+
+  func windowText(_ text: String, _ window: WindowRow) -> Text { Text(text).fontWeight(window.binding ? .semibold : .regular) }
+
+  // Every provider and every window it has, in a grid so the bars, values and resets line up. The binding window of
+  // each provider has a marker and is set in semibold. A provider with no window says why in its own line. When the
+  // grid does not fit (large text), each window takes two lines: its name and bar, then its value and reset.
+  func providersView(_ state: PanelState, _ palette: Palette) -> some View {
+    ViewThatFits(in: .horizontal) {
+      Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
+        ForEach(state.providers) { provider in
+          GridRow(alignment: .firstTextBaseline) {
+            Circle().fill(palette.provider(provider.id)).frame(width: 7, height: 7).accessibilityHidden(true)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+              Text(provider.name).fontWeight(.semibold).fixedSize().measured("provider.\(provider.id).name")
+              if let note = provider.note {
+                Spacer(minLength: 8)
+                Text(note).font(font(12)).foregroundStyle(palette.muted).fixedSize().measured("provider.\(provider.id).note")
+              }
+            }
+            .gridCellColumns(4)
+            .accessibilityElement(children: .combine)
+          }
+          ForEach(provider.windows) { window in
+            GridRow(alignment: .center) {
+              marker(window, provider.id, palette).accessibilityHidden(true)
+              VStack(alignment: .leading, spacing: 1) {
+                windowText(window.window, window).lineLimit(1).truncationMode(.tail).measured("window.\(provider.id).\(window.id).name")
+                if let asOf = window.asOf {
+                  Text(asOf).font(font(11.5)).foregroundStyle(palette.muted).lineLimit(1).truncationMode(.tail).measured("window.\(provider.id).\(window.id).asOf")
+                }
+              }
+              .frame(minWidth: 48, idealWidth: 84 * textScale, maxWidth: .infinity, alignment: .leading)
+              .accessibilityElement(children: .ignore)
+              .accessibilityLabel("\(provider.name) \(window.label)")
+              bar(window.fraction, palette.provider(provider.id), palette, height: 4)
+                .frame(minWidth: 16, idealWidth: 48, maxWidth: 48).measured("window.\(provider.id).\(window.id).bar").accessibilityHidden(true)
+              windowText(window.percent, window).monospacedDigit().foregroundStyle(toneColor(window.tone, palette)).fixedSize()
+                .gridColumnAlignment(.trailing).measured("window.\(provider.id).\(window.id).value").accessibilityHidden(true)
+              Text(window.resets ?? "").font(font(11.5)).foregroundStyle(palette.muted).fixedSize()
+                .gridColumnAlignment(.trailing).measured("window.\(provider.id).\(window.id).resets").accessibilityHidden(true)
+            }
+            .help("\(provider.name) \(window.label)")
+          }
+        }
+      }
+      VStack(alignment: .leading, spacing: 7) {
+        ForEach(state.providers) { provider in
+          VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+              Circle().fill(palette.provider(provider.id)).frame(width: 7, height: 7)
+              Text(provider.name).fontWeight(.semibold).measured("provider.\(provider.id).name")
+            }
+            if let note = provider.note {
+              Text(note).font(font(12)).foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 15).measured("provider.\(provider.id).note")
+            }
+            ForEach(provider.windows) { window in
+              VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                  marker(window, provider.id, palette)
+                  windowText(window.window, window).lineLimit(1).truncationMode(.tail).measured("window.\(provider.id).\(window.id).name")
+                  Spacer(minLength: 8)
+                  bar(window.fraction, palette.provider(provider.id), palette, height: 4)
+                    .frame(minWidth: 16, idealWidth: 48, maxWidth: 48).measured("window.\(provider.id).\(window.id).bar")
+                }
+                pair(windowText(window.percent, window).monospacedDigit().foregroundStyle(toneColor(window.tone, palette))
+                       .measured("window.\(provider.id).\(window.id).value"),
+                     Text(window.resets ?? "").font(font(11.5)).foregroundStyle(palette.muted).measured("window.\(provider.id).\(window.id).resets"))
+                  .padding(.leading, 15)
+                if let asOf = window.asOf {
+                  Text(asOf).font(font(11.5)).foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 15).measured("window.\(provider.id).\(window.id).asOf")
+                }
+              }
+              .accessibilityElement(children: .ignore)
+              .accessibilityLabel("\(provider.name) \(window.label)")
+            }
+          }
+        }
+      }
+    }
+  }
+
   @ViewBuilder func headLine(_ state: PanelState) -> some View {
     if let resets = state.resets {
       pair(Text(state.used ?? "").measured("used"), Text(resets).measured("resets"))
@@ -582,7 +714,7 @@ struct PanelView: View {
   }
 
   func readingBar(_ reading: Reading, _ state: PanelState, _ palette: Palette) -> some View {
-    let color = reading.tone == "normal" ? (state.old ? palette.muted : palette.provider(state.headEngine ?? "claude")) : readingTone(reading, palette)
+    let color = reading.tone == "normal" ? (state.old ? palette.muted : palette.provider(reading.engine.isEmpty ? state.headEngine ?? "claude" : reading.engine)) : readingTone(reading, palette)
     return bar(reading.percent.map { $0 / 100 }, color, palette, height: 4)
   }
 
@@ -834,8 +966,9 @@ enum Mark {
   static let errorDark: UInt32 = 0xe58a80
   static let errorLight: UInt32 = 0xa23b32
 
-  // The menu bar item: the mark, the week's number beside it, then the other numbers of the readout small. One other
-  // number sits under its name ("Fable" over "67%"). Two or more make rows of a short name and a number ("F 67" over
+  // The menu bar item: the mark, the lead number beside it, and the lead's provider over its window in small type
+  // ("Claude" over "5h"), so the one number always says which limit it is. Any other numbers of the readout (an older
+  // glance.json) follow small. One other number sits under its name ("Fable" over "67%"). Two or more make rows of a short name and a number ("F 67" over
   // "5h 88"), two rows to a column. A reading with no number is left out here (the panel and the tooltip say Unknown).
   // The template variant is black with alpha only, so the system tints it for every menu bar, and a tone cannot be a
   // color there: a low number is bold with a dot before it, a spent one is bold and cut out of a filled chip. The accent
@@ -845,10 +978,11 @@ enum Mark {
     let live = state == .onPace || state == .overPace
     func digits(_ size: CGFloat, _ tone: String, _ weight: NSFont.Weight) -> NSFont { .monospacedDigitSystemFont(ofSize: size, weight: tone == "low" || tone == "out" ? .bold : weight) }
     func wide(_ text: String, _ font: NSFont) -> CGFloat { NSAttributedString(string: text, attributes: [.font: font]).size().width }
-    let leadTone = live ? readout.first { $0.id == "week" }?.tone ?? "normal" : "muted"
+    let lead = readout.first
+    let leadTone = live ? lead?.tone ?? "normal" : "muted"
     let leadFont = digits(fontSize, leadTone, .medium)
     let labelFont = NSFont.systemFont(ofSize: labelSize, weight: .semibold)
-    let others = readout.filter { $0.id != "week" && $0.percent != nil }
+    let others = readout.dropFirst().filter { $0.percent != nil }
     let stacked = others.count == 1
     let cells = others.map { reading -> (label: String, value: String, tone: String) in
       let bare = !stacked && reading.text.hasSuffix("%") ? String(reading.text.dropLast()) : reading.text
@@ -864,6 +998,12 @@ enum Mark {
     var x = leadX + wide(text, leadFont) + room(leadTone)
     var placed: [(text: String, font: NSFont, x: CGFloat, center: CGFloat, tone: String?)] = []
     let top = height * 0.75, bottom = height * 0.25
+    if let lead, !lead.provider.isEmpty {
+      x += 3
+      placed.append((lead.provider, labelFont, x, top, nil))
+      placed.append((lead.short, labelFont, x, bottom, nil))
+      x += max(wide(lead.provider, labelFont), wide(lead.short, labelFont))
+    }
     if stacked, let cell = cells.first {
       let font = digits(smallSize, cell.tone, .semibold), pad = room(cell.tone)
       x += groupSpace
@@ -1207,18 +1347,75 @@ final class Glance: NSObject, NSApplicationDelegate, NSWindowDelegate {
     closedAt = Date()
   }
 
+  // The page is opened only once the server answers with it. A server that answers anything else (Not found, because
+  // the folder the app was set up from lost its build) is never opened: the app says what to run instead. While one
+  // open is under way another click does nothing. The wait is openTries probes, openEvery apart, each given at most a
+  // second: about 10 seconds when nothing listens on the port, and 30 at worst.
+  static let openTries = 20
+  static let openEvery: TimeInterval = 0.5
+  var opening = false
+
   func openDashboard() {
-    guard let settings, let url = URL(string: "http://127.0.0.1:\(settings.port)/") else { return }
+    guard !opening, let settings, let url = URL(string: "http://127.0.0.1:\(settings.port)/") else { return }
+    let page = URL(fileURLWithPath: settings.repo).appendingPathComponent("dist/dashboard/index.html")
+    guard FileManager.default.fileExists(atPath: page.path) else {
+      dashboardProblem("The dashboard is not built in \(settings.repo). Run npm run setup there again.")
+      return
+    }
+    opening = true
     reachable(url) { [weak self] up in
       guard let self else { return }
-      if up { NSWorkspace.shared.open(url); return }
-      if self.server?.isRunning != true {
+      if up { self.opened(url); return }
+      let start = { [weak self] in
+        guard let self else { return }
         self.server = self.node([settings.repo + "/serve-local.mjs", "--with-parent"]) { [weak self] finished in
           if self?.server === finished { self?.server = nil }
         }
+        self.openWhenUp(url, tries: Self.openTries, port: settings.port)
       }
-      DispatchQueue.main.asyncAfter(deadline: .now() + 1) { NSWorkspace.shared.open(url) }
+      // Its own server is running but not answering with the page: start a new one once the old one has let go of the port.
+      if let old = self.server, old.isRunning {
+        old.terminationHandler = { [weak self] _ in
+          DispatchQueue.main.async {
+            if self?.server === old { self?.server = nil }
+            start()
+          }
+        }
+        old.terminate()
+      } else {
+        start()
+      }
     }
+  }
+
+  func opened(_ url: URL) {
+    opening = false
+    NSWorkspace.shared.open(url)
+  }
+
+  func openWhenUp(_ url: URL, tries: Int, port: Int) {
+    reachable(url) { [weak self] up in
+      guard let self else { return }
+      if up { self.opened(url); return }
+      if tries <= 1 {
+        self.opening = false
+        // A server that is still running answered with something other than the page. One that already stopped could
+        // not start, most often because another program holds the port.
+        self.dashboardProblem(self.nodeMissing ? "Node was not found. Run npm run setup again."
+          : self.server?.isRunning == true ? "The dashboard server on port \(port) did not answer with the page. Run npm run setup again."
+          : "The dashboard server stopped right after it started. Another program may be using port \(port). Quit it, or run npm run setup again.")
+        return
+      }
+      DispatchQueue.main.asyncAfter(deadline: .now() + Self.openEvery) { self.openWhenUp(url, tries: tries - 1, port: port) }
+    }
+  }
+
+  func dashboardProblem(_ text: String) {
+    let alert = NSAlert()
+    alert.messageText = "The dashboard could not open"
+    alert.informativeText = text
+    NSApp.activate(ignoringOtherApps: true)
+    alert.runModal()
   }
 
   func reachable(_ url: URL, done: @escaping (Bool) -> Void) {

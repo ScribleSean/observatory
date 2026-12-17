@@ -31,6 +31,7 @@ const base = {
     { title: 'Runner: job queue', machine: 'Studio Mac', ratePerHour: 0.4, rate: '0.4%/h' }] },
   flag: { count: 1, subject: 'Planner: weekly review', text: 'fanned out to 51 subagents and took 30% of the week. Nothing landed on main.' },
 };
+const win = (id, window, percent, fraction, resets, binding = false, extra = {}) => ({ id, window, fraction, percent, resets, asOf: null, tone: fraction === null ? 'muted' : 'normal', binding, ...extra });
 const limit = (engine, name, percent, fraction, resets, extra = {}) => ({ engine, name, fraction, percent, resets, tone: fraction === null ? 'muted' : 'normal', asOf: null, ...extra });
 
 // Every glance is fictional. Each is a state the panel has to draw without anything drawn over anything else.
@@ -76,6 +77,29 @@ const GLANCES = {
       { id: 'model:fable', label: 'Fable', short: 'F', percent: null, text: 'Unknown', tone: 'muted' }] },
     headline: { engine: null, text: 'Claude has no current reading.', tone: 'unknown', used: '54% of the week used, as of Tue 9:50 AM', resets: 'Resets Fri 5 PM', fraction: 0.54 },
     limits: [limit('claude', 'Claude Fable weekly', '61%', 0.61, 'Fri 5 PM', { tone: 'muted', asOf: 'as of Tue 9:50 AM', readout: 'model:fable' })] },
+  // Every provider and every window, each binding window marked, and plain notes where there is no limit data. The one
+  // limit closest to running out leads.
+  'every provider and its binding window': { ...base,
+    icon: { ...base.icon, state: 'over-pace', fraction: 0.4, text: '40%', tip: 'Claude 5-hour: 40% used, over pace', readout: [
+      { id: 'binding', engine: 'claude', provider: 'Claude', label: 'Claude 5-hour', short: '5h', percent: 40, text: '40%', tone: 'normal' }] },
+    headline: { engine: 'claude', text: 'Claude runs out Wed 9:30 AM at this pace', tone: 'runs-out', used: '40% of the 5-hour limit used', resets: 'Resets Wed 11:45 AM', fraction: 0.4 },
+    limits: [limit('claude', 'Claude weekly', '45%', 0.45, 'Fri 5 PM')],
+    providers: [
+      { engine: 'claude', name: 'Claude', note: null, binding: 'five_hour', windows: [
+        win('five_hour', '5-hour', '40%', 0.4, 'Wed 11:45 AM', true), win('seven_day', 'Weekly', '45%', 0.45, 'Fri 5 PM'),
+        win('model:fable', 'Fable weekly', '88%', 0.88, 'Fri 5 PM', false, { tone: 'low' })] },
+      { engine: 'codex', name: 'Codex', note: null, binding: 'secondary', windows: [
+        win('primary', '5-hour', 'Unknown', null, null, false, { tone: 'muted' }), win('secondary', 'Weekly', '19%', 0.19, 'Mon 6 PM', true, { tone: 'muted', asOf: 'as of Nov 18, 4:26 AM' })] },
+      { engine: 'grok', name: 'Grok', note: 'No limit data', binding: null, windows: [] },
+      { engine: 'gemini', name: 'Gemini', note: 'No limit data', binding: null, windows: [] }] },
+  'no provider has limit data': { ...base, running: null, flag: null,
+    headline: { engine: null, text: 'Claude is signed out. Grok has 4 requests today.', tone: 'unknown', used: 'Used: Unknown', resets: null, fraction: null },
+    limits: [],
+    providers: [
+      { engine: 'claude', name: 'Claude', note: 'Signed out', binding: null, windows: [] },
+      { engine: 'codex', name: 'Codex', note: 'Off in settings', binding: null, windows: [] },
+      { engine: 'grok', name: 'Grok', note: 'No limit data  ·  4 requests today', binding: null, windows: [] },
+      { engine: 'gemini', name: 'Gemini', note: 'No limit data', binding: null, windows: [] }] },
 };
 
 // The rule of PanelState.folded in Glance.swift: a row is left out of the list when it names a readout entry (its
@@ -109,11 +133,15 @@ test('no part of the panel is drawn over another or outside it, at any text size
         // The Mac panel leads with the readout and lists every limit the readout does not already give. The Windows
         // panel lists every limit.
         const mac = process.platform === 'darwin';
+        // With providers, the Mac panel lists them in place of the limits.
+        const providers = mac ? glance.providers ?? [] : [];
         const needed = ['headline', 'used', 'footer.open', 'footer.updated',
-          ...glance.limits.flatMap((row, index) => mac && folded(glance, row) ? [] : ['name', 'bar', 'value'].map(part => `limit.${index}.${part}`)),
+          ...(providers.length ? [] : glance.limits.flatMap((row, index) => mac && folded(glance, row) ? [] : ['name', 'bar', 'value'].map(part => `limit.${index}.${part}`))),
+          ...providers.flatMap(provider => [`provider.${provider.engine}.name`, ...(provider.note ? [`provider.${provider.engine}.note`] : []),
+            ...provider.windows.flatMap((_, index) => ['name', 'bar', 'value'].map(part => `window.${provider.engine}.${index}.${part}`))]),
           ...(mac ? (glance.icon.readout ?? []).flatMap((_, index) => ['label', 'value', 'bar'].map(part => `readout.${index}.${part}`)) : [])];
         for (const part of needed) if (!frames[part]) problems.push(`${at}: ${part} was not laid out`);
-        if (mac) glance.limits.forEach((row, index) => { if (folded(glance, row) && frames[`limit.${index}.name`]) problems.push(`${at}: limit.${index} is in the readout and in the list`); });
+        if (mac && !providers.length) glance.limits.forEach((row, index) => { if (folded(glance, row) && frames[`limit.${index}.name`]) problems.push(`${at}: limit.${index} is in the readout and in the list`); });
         for (const [part, box] of Object.entries(frames)) {
           if (box[0] < -0.5 || box[0] + box[2] > width + 0.5 || box[1] < -0.5 || box[1] + box[3] > height + 0.5)
             problems.push(`${at}: ${part} leaves the panel (${box.map(Math.round)} in ${width} by ${height})`);

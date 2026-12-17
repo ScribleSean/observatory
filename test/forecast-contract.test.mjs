@@ -11,7 +11,7 @@ import { summaryOf } from '../lib/summary.mjs';
 import { weekView } from '../lib/view-week.mjs';
 import { glanceView } from '../lib/glance-view.mjs';
 import { agentStatus } from '../lib/agent-status.mjs';
-import { when, between } from '../lib/forecast.mjs';
+import { when, between, bindingWindow } from '../lib/forecast.mjs';
 import { buildLimits, buildOverview, resolveBlock } from '../lib/view-r2.mjs';
 import { defaultScope } from '../lib/scope.mjs';
 import { ownSnapshot } from './helpers.mjs';
@@ -81,10 +81,14 @@ const joined = say => say ? [say.lead, say.when, say.tail].filter(Boolean).join(
 const STATUS_WINDOW = { 10080: 'weekly', 300: 'five_hour' };
 
 /** The round 2 Limits view, its "Limits now" block and the Overview lead with the menu bar's line, in the same words. */
-function agreeRound2({ limits, limitsNow, overview, glance }) {
-  assert.equal(limits.headline, glance.headline.text, 'round 2 Limits view');
-  assert.equal(limitsNow.headline, glance.headline.text, 'round 2 Limits now');
-  assert.equal(overview.limitsHeadline, glance.headline.text, 'round 2 Overview');
+// The dashboard's headlines lead with the stored lead engine (forecast.scarce). The menu bar headline leads with the
+// binding window the icon follows, so it says the same words whenever that window is the lead engine's.
+function agreeRound2({ limits, limitsNow, overview, glance, stored }) {
+  assert.equal(limitsNow.headline, limits.headline, 'round 2 Limits now');
+  assert.equal(overview.limitsHeadline, limits.headline, 'round 2 Overview');
+  const scarce = stored.scarce, lead = glance.icon.readout?.[0];
+  if (!lead || (scarce && lead.engine === scarce.engine && lead.windowId === scarce.windowId))
+    assert.equal(limits.headline, glance.headline.text, 'round 2 Limits view');
 }
 
 function agree(combined) {
@@ -137,9 +141,11 @@ function agree(combined) {
     assert.deepEqual([own.forecast.phrase, own.forecast.runsOutAt, own.forecast.resetsLabel, own.forecast.headline],
       [window.phrase, window.runoutAt, window.resets, window.headline], `status ${name}`);
   }
-  // The menu bar and tray icon: the Limits meter's percent used, and over pace exactly when the stored weekly forecast
-  // runs out or is out before the reset.
-  const weeklyMeter = limits.engines.find(engine => engine.engine === 'claude').windows.find(row => row.windowId === 'seven_day');
+  // The menu bar and tray icon follow the binding window across every engine: the Limits meter's percent used, and over
+  // pace exactly when that window's stored forecast runs out or is out before the reset.
+  const iconLead = glance.icon.readout[0];
+  assert.equal(iconLead.windowId, bindingWindow(stored.windows).windowId, 'the icon follows the binding window');
+  const weeklyMeter = limits.engines.find(engine => engine.engine === iconLead.engine).windows.find(row => row.windowId === iconLead.windowId);
   assert.equal(glance.icon.fraction, Math.round(100 - weeklyMeter.remaining) / 100, 'icon ring');
   const verdict = weeklyMeter.forecast?.status;
   // A window too new to forecast is never over pace.
@@ -226,7 +232,7 @@ test('regression: a weekly window under an hour old reads "Too early to forecast
   assert.equal(status.engines.claude.windows.weekly.forecast.phrase, early);
   // The menu bar and tray icon: the dot, never the over-pace bar, and its tip says why there is no verdict.
   assert.equal(glance.icon.state, 'on-pace');
-  assert.equal(glance.icon.tip, `3% used. ${early}`);
+  assert.equal(glance.icon.tip, `Claude weekly: 3% used. ${early}`);
   // Status: pace early, and the default cap, never a cut.
   assert.equal(status.engines.claude.windows.weekly.pace, 'early');
   assert.equal(status.engines.claude.pace, 'early');
@@ -260,9 +266,12 @@ test('an early Codex window reads the same on every surface, with the default Co
   agreeRound2(all);
   const engine = stored.engines.find(row => row.engine === 'codex'), window = stored.windows.find(row => row.windowId === 'primary');
   assert.deepEqual([engine.status, engine.headline, window.headline], ['early', early, early]);
-  // The early engine is the one-number spot over Claude's room, so it leads the menu bar, tray and status.
+  // The early engine is the one-number spot over Claude's room, so it leads the dashboard, tray and status. The menu
+  // bar follows the window with the least left, the Claude week, and its headline says that window's words.
   assert.equal(stored.scarce.engine, 'codex');
-  assert.equal(glance.headline.text, early);
+  assert.equal(limits.headline, early);
+  assert.equal(glance.icon.readout[0].windowId, 'seven_day');
+  assert.equal(glance.headline.text, stored.windows.find(row => row.engine === 'claude' && row.windowId === 'seven_day').headline);
   assert.equal(all.tray[0], stored.sentence);
   assert.ok(stored.sentence.startsWith(`${early}.`), stored.sentence);
   assert.equal(status.forecast.sentence, stored.sentence);
