@@ -21,6 +21,8 @@ function cleanWindow(raw,observedAt) {
   if(!isObject(raw))return null;
   const used=raw.used_percentage ?? raw.usedPercentage,resets=raw.resets_at ?? raw.resetsAt;
   if(typeof used!=='number' || !Number.isFinite(used) || used<0 || used>100)return null;
+  // Nothing used and no reset is a window that has not started.
+  if(used===0 && resets==null && ('resets_at' in raw || 'resetsAt' in raw))return {usedPercentage:0,resetsAt:null};
   if(typeof resets!=='number' || !Number.isSafeInteger(Math.round(resets)) || resets<=observedAt || resets>observedAt+8*86400)return null;
   return {usedPercentage:Math.round(used*10)/10,resetsAt:Math.round(resets)};
 }
@@ -182,7 +184,8 @@ export function claudeLimitsSource(stored,{enabled,now=Date.now()}={}) {
   if(!record)return {...base,status:'unavailable',windows:[]};
   const missing=record.notReported && (seconds-record.notReported.observedAt)*1000<READING_FRESH_MS?record.notReported:null;
   // A later read that leaves a window out replaces an earlier reading of it.
-  const live=Object.entries(record.windows).filter(([name,window])=>window.resetsAt>seconds &&
+  // A window that had not started could have by now, so that reading holds only while it is fresh.
+  const live=Object.entries(record.windows).filter(([name,window])=>(window.resetsAt===null?(seconds-window.observedAt)*1000<READING_FRESH_MS:window.resetsAt>seconds) &&
     !(missing?.names.includes(name) && missing.observedAt>=window.observedAt));
   if(!live.length)return {...base,status:'unavailable',windows:[]};
   const checked=Math.max(...live.map(([,window])=>window.observedAt));
@@ -191,7 +194,7 @@ export function claudeLimitsSource(stored,{enabled,now=Date.now()}={}) {
   return {...base,status:(seconds-checked)*1000<READING_FRESH_MS?'ok':'stale',checkedAt:new Date(checked*1000).toISOString(),
     ...(missing?.names.length?{notReported:missing.names}:{}),...(models.length?{models}:{}),
     windows:live.map(([name,window])=>({bucket:'claude',window:name,durationMinutes:windows[name],checkedAt:new Date(window.observedAt*1000).toISOString(),
-      remainingPercent:Math.round((100-window.usedPercentage)*10)/10,resetsAt:new Date(window.resetsAt*1000).toISOString()}))};
+      remainingPercent:Math.round((100-window.usedPercentage)*10)/10,resetsAt:window.resetsAt===null?null:new Date(window.resetsAt*1000).toISOString()}))};
 }
 
 // Claude Code keeps the last plan usage it fetched in its global config file, with the time it fetched it, and its
@@ -223,7 +226,8 @@ export function cleanUsageCache(config,now=Date.now()) {
     if(!isObject(raw))continue;
     const used=typeof raw.utilization_precise==='number'?raw.utilization_precise:raw.utilization;
     const resets=typeof raw.resets_at==='string'?Date.parse(raw.resets_at):NaN;
-    if(typeof used==='number' && Number.isFinite(used) && Number.isFinite(resets))rate_limits[name]={used_percentage:used,resets_at:Math.round(resets/1000)};
+    if(used===0 && raw.resets_at===null)rate_limits[name]={used_percentage:0,resets_at:null};
+    else if(typeof used==='number' && Number.isFinite(used) && Number.isFinite(resets))rate_limits[name]={used_percentage:used,resets_at:Math.round(resets/1000)};
   }
   return Object.keys(rate_limits).length?{fetchedAt,rate_limits}:null;
 }

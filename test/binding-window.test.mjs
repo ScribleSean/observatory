@@ -95,13 +95,13 @@ test('the icon shows the one limit closest to running out, named by provider and
   assert.equal(both.icon.text, '80%');
 });
 
-test('the panel lists every provider and every window, marks each binding window, and says plainly when there is no limit data', () => {
+test('the panel lists every provider and every window, marks each binding window, and says plainly why one has no window', () => {
   const view = glanceView(combined({ claude: [['room', 60, fiveHour], ['room', 55, week]], codex: [['room', 90, fiveHour], ['room', 95, week]] }), { now, timeZone });
   assert.deepEqual(view.providers.map(provider => [provider.name, provider.binding, provider.note, provider.windows.map(window => [window.window, window.percent, window.binding])]), [
     ['Claude', 'seven_day', null, [['5-hour', '40%', false], ['Weekly', '45%', true]]],
     ['Codex', 'primary', null, [['5-hour', '10%', true], ['Weekly', '5%', false]]],
-    ['Grok', null, 'No limit data', []],
-    ['Gemini', null, 'Gemini shares no limits locally', []],
+    ['Grok', null, 'No recent reading', []],
+    ['Gemini', null, 'Not set up', []],
   ]);
   assert.ok(view.providers[0].windows.every(window => typeof window.resets === 'string'));
   // Codex turned off in the settings file says so, and a provider whose window has no current reading binds nothing.

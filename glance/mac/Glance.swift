@@ -52,8 +52,10 @@ struct WindowRow: Identifiable, Equatable {
   let resets: String?
   let tone: String
   let asOf: String?
+  // What an estimated value is based on, for the tooltip and VoiceOver.
+  var basis: String? = nil
   let binding: Bool
-  var label: String { [window, percent == "Unknown" || percent == "Off" ? percent : "\(percent) used", resets.map { "resets \($0)" }, asOf, binding ? "runs out first" : nil].compactMap { $0 }.joined(separator: ", ") }
+  var label: String { [window, percent == "Unknown" || percent == "Off" ? percent : "\(percent) used", resets.map { "resets \($0)" }, asOf, basis, binding ? "runs out first" : nil].compactMap { $0 }.joined(separator: ", ") }
 }
 
 // Every provider, with each window it has, or one short phrase when Observatory reads no limit for it.
@@ -271,7 +273,7 @@ struct PanelState: Equatable {
       let windows = (row["windows"] as? [[String: Any]] ?? []).enumerated().map { index, window in
         WindowRow(id: "\(index)", window: window["window"] as? String ?? "Unknown", fraction: share(window["fraction"]),
                   percent: window["percent"] as? String ?? "Unknown", resets: window["resets"] as? String,
-                  tone: window["tone"] as? String ?? "muted", asOf: window["asOf"] as? String, binding: window["binding"] as? Bool == true)
+                  tone: window["tone"] as? String ?? "muted", asOf: window["asOf"] as? String, basis: window["basis"] as? String, binding: window["binding"] as? Bool == true)
       }
       return ProviderRow(id: id, name: name, note: row["note"] as? String, windows: windows)
     }

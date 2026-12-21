@@ -125,8 +125,8 @@ test('Unknown stays Unknown: no forecast, no pace and no ledger never become zer
   // One session with an Unknown pace makes the total Unknown, not smaller.
   assert.equal(view.running.ratePerHour,null);
   assert.equal(view.running.summary,'4 sessions');
-  // With no stored window forecast the share of the week is not known, so every pace is Unknown: nothing is worked out again here.
-  assert.deepEqual(view.running.sessions.map(row=>row.rate),['Unknown','Unknown','Unknown']);
+  // With no stored window forecast the share of the week is not known, so each pace is in dollars at API prices.
+  assert.deepEqual(view.running.sessions.map(row=>row.rate),['$6.40/h','$3.20/h','$1.90/h']);
   const known=glanceView(fixture(),{now,timeZone});
   assert.deepEqual(known.running.sessions.map(row=>row.rate),['0.6%/h','0.4%/h','0.3%/h']);
   const none=glanceView(fixture({ledger:false}),{now,timeZone});
@@ -141,17 +141,37 @@ test('Unknown stays Unknown: no forecast, no pace and no ledger never become zer
   assert.equal(empty.stale,true);
 });
 
-test('a computer whose ledger could not be read makes every pace Unknown, and so does a week that is only a guess', () => {
+test('a computer whose ledger could not be read, or a week that is only a guess, makes the paces estimates, never Unknown', () => {
   const lost=fixture();
   lost.view.ledger.push({host:'Laptop',status:'unavailable'});
   const view=glanceView(lost,{now,timeZone});
   assert.equal(view.running.count,4);
-  assert.equal(view.running.ratePerHour,null);
-  assert.ok(view.running.sessions.every(row=>row.rate==='Unknown'));
+  assert.equal(view.running.summary,'4 sessions, about 1.4% per hour');
+  assert.deepEqual(view.running.sessions.map(row=>row.rate),['0.6%/h est.','0.4%/h est.','0.3%/h est.']);
   const guessed=fixture();
   guessed.view.ledger[0].tools[0].periods[0].windowKnown=false;
   const rates=glanceView(guessed,{now,timeZone}).running.sessions;
-  assert.deepEqual(rates.map(row=>[row.machine,row.rate]),[['Desk PC','0.4%/h'],['Desk PC','<0.1%/h'],['Studio Mac','Unknown']]);
+  assert.deepEqual(rates.map(row=>[row.machine,row.rate]),[['Studio Mac','0.6%/h est.'],['Desk PC','0.4%/h'],['Studio Mac','0.3%/h est.']]);
+});
+
+test('a computer last heard from before this week began does not change the rates', () => {
+  const old=fixture();
+  const row=ledgerRow('Linux','claude','claude',claudeWeek-7*24*H,500,[session('c1','Old work',true,9)],now-5*24*H);
+  row.tools[0].periods[0].windowKnown=false;
+  old.view.ledger.push(row);
+  assert.deepEqual(glanceView(old,{now,timeZone}).running,glanceView(fixture(),{now,timeZone}).running);
+});
+
+test('every running session has a rate, whatever is missing', () => {
+  const rates=change=>{const combined=fixture();change(combined.view.ledger[0].tools[0].periods[0],combined);return glanceView(combined,{now,timeZone}).running.sessions.map(row=>[row.title,row.rate]);};
+  // No recent spend figure: its average since it began ($4 over the two hours).
+  assert.deepEqual(rates(part=>{Object.assign(part.sessions[0],{ratePerHour:null,apiUsd:40});})[0],['Trip ideas','2.0%/h est.']);
+  // No price at all: an even part of the limit's own pace, 0.4% an hour across two sessions.
+  assert.ok(rates(part=>{for(const row of part.sessions)row.ratePerHour=null;}).some(([title,rate])=>title==='Trip ideas' && rate==='0.2%/h est.'));
+  // One session with no price leaves the period's total Unknown: the rest is measured against what is known.
+  assert.ok(rates(part=>{part.apiUsd=null;part.sessions[0].apiUsd=640;}).some(([title,rate])=>title==='Trip ideas' && rate==='0.6%/h est.'));
+  // A session with no use counted and no limit to measure it by says so.
+  assert.ok(rates((part,combined)=>{for(const row of part.sessions)row.ratePerHour=null;combined.glance.forecast.windows=[];}).every(([,rate])=>rate!=='Unknown'));
 });
 
 test('an old snapshot shows no percent, no ring and no running sessions', () => {

@@ -36,6 +36,8 @@ export function readingsFrom(source,{provider,observer,source:origin,checkedAt}=
   if(source.status!==undefined && !['ok','stale'].includes(source.status))return [];
   const sourceTime=time(source.checkedAt ?? checkedAt);
   return source.windows.flatMap(row=>{
+    // An estimate is not a reading.
+    if(row?.source==='estimated')return [];
     const window=windowId(row?.window);
     const remaining=row?.remainingPercent;
     const own=time(row?.checkedAt);

@@ -65,18 +65,21 @@ function Row({ name, window, now, timeZone }: { name: string; window: LimitWindo
   }
   const spent = state.used >= 100 || window.state === 'spent';
   // The stored forecast's words, exactly as the menu bar shows them (lib/forecast.mjs shown()).
-  const pace = window.forecastText && wholeTimes(window.forecastText);
+  const estimated = window.basis !== undefined, idle = state.used === 0 && !state.reset;
+  const pace = !estimated && window.forecastText && wholeTimes(window.forecastText);
   return (
     <div className="lim">
-      <div className="h"><span>{title}</span><span>{window.forecastResets ?? (state.reset ? `Resets ${dayClock(state.reset, timeZone, now)}` : 'Reset Unknown')}</span></div>
+      <div className="h"><span>{title}</span><span>{window.forecastResets ?? (state.reset ? `Resets ${dayClock(state.reset, timeZone, now)}` : idle ? 'Starts with the next use' : 'No reset given')}</span></div>
       <div className="h" style={{ marginTop: 2 }}>
         <b className={spent ? 'acc' : undefined}>{pct(state.used)}<small>used</small></b>
+        {estimated && <span className="pace">estimated</span>}
         {pace && <span className={state.runsOut ? 'pace acc' : 'pace'}>{pace}</span>}
       </div>
       <div className="meter">
         <i style={{ width: `${state.used}%`, ...(spent ? { background: 'var(--accent)' } : {}) }} />
         {state.gone !== null && <u style={{ left: `${100 * state.gone}%` }} title={`${pct(100 * state.gone)} of the window has passed`} />}
       </div>
+      {estimated && window.basis && <div className="f"><span>From {window.basis}</span></div>}
       <div className="f">
         <span>{state.gone !== null ? `${pct(100 * state.gone)} of the ${window.label === 'weekly' ? 'week' : 'window'} gone` : `Read on ${window.readOn ?? UNKNOWN}`}</span>
         <span>{state.projected !== null ? `about ${pct(state.projected)} at the reset` : window.readOn ? `read on ${window.readOn} at ${clock(window.checkedAt, timeZone, now)}` : ''}</span>

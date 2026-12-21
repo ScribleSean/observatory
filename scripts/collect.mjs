@@ -15,13 +15,11 @@ import {attachTokenHours} from './token-hours.mjs';
 import {retainActivityHistory,settleMyApps,addMyAppsChunk} from './activity-history.mjs';
 import {rulesKey} from '../lib/my-apps.mjs';
 import {serializeSnapshot,snapshotMaximumBytes} from './snapshot-size.mjs';
-import {collectQuota,findCodexExecutable} from './collect-quota.mjs';
-import {findWindowsQuotaClient,readWindowsQuotaSnapshot} from './windows-quota.mjs';
 import {cleanClaudeTokenSource,unavailableClaudeTokenSource,attachProviderTokenEstimates} from './provider-token-sources.mjs';
-import {claudeEnvironment} from '../lib/claude-env.mjs';
 import {readBusyClaudeSessions} from './claude-busy.mjs';
-import {readClaudeLimits,readUsageCache,claudeLimitsSource,ensureClaudeLimitsFolder,withinTime} from './claude-limits.mjs';
-import {readGrokUsage,notConnected as grokNotConnected} from './grok-usage.mjs';
+import {claudeLimitsSource} from './claude-limits.mjs';
+import {notConnected as grokNotConnected} from './grok-usage.mjs';
+import {providerContext,readProvider,readOtherProviders} from './providers/index.mjs';
 import {windowsPowerShellEnvironment,windowsPowerShellFileArguments} from './windows-powershell.mjs';
 import {readModelDriftRoots} from './read-model-drift.mjs';
 import {listDistributions,wslRoots,readClaudeRoots,readCodexRoots,readProjectRoots,cacheName} from './token-roots.mjs';
@@ -98,6 +96,7 @@ export async function tokenRoots(config,{distributions=listDistributions,findRoo
 export function defaultReaders(config) {
   let pending=null,readDeadline=null;
   const roots=()=>pending??=tokenRoots(config);
+  const context=()=>providerContext(config,{timeZone:TIMEZONE});
   const cacheFor=tool=>async root=>realpath(await privateFolder(config.dataFolder,...(root.optional?[`private-${tool}-roots`,cacheName(root)]:[`private-${tool}`])));
   return {
     screenTime:async()=>{
@@ -113,9 +112,11 @@ export function defaultReaders(config) {
       return macActivity({raw:true,rules:config.activity?.apps ?? [],hosts:config.activity?.hosts ?? null,start,end});
     }}:{}),
     codex:async()=>readCodexRoots(await roots(),{cacheFor:cacheFor('codex')}),
-    codexLimits:()=>collectQuota(config.dataFolder,config.platform!=='windows'
-      ?{enabled:true,resolveExecutable:()=>findCodexExecutable({runtime:config.dataFolder,configured:config.codexPath})}
-      :{enabled:true,resolveExecutable:()=>findWindowsQuotaClient({configured:config.codexPath}),readSnapshot:readWindowsQuotaSnapshot}),
+    // Plan limits, one adapter per provider (scripts/providers/).
+    codexLimits:()=>readProvider('codex',context()),
+    claudeLimits:()=>readProvider('claude',context()),
+    grokLimits:()=>readProvider('grok',context()),
+    providerLimits:()=>readOtherProviders(context()),
     claudeCode:async()=>readClaudeRoots(await roots(),{cacheFor:cacheFor('claude')}),
     modelDrift:async()=>readModelDriftRoots(await roots(),{cacheFor:cacheFor('drift')}),
     projects:async({claude,codex},now)=>readProjectRoots(await roots(),{claude,codex,now}),
@@ -130,12 +131,6 @@ export function defaultReaders(config) {
         since:since ?? now.getTime()-2*WEEK_MS-86400000,deadline:readDeadline});
     },
     claudeBusy:async()=>readBusyClaudeSessions((await roots())[0]?.claudeFolder ?? null),
-    grokLimits:()=>readGrokUsage({appFolder:config.grok?.appFolder ?? null,requestLog:config.grok?.requestLog ?? null,timeZone:TIMEZONE}),
-    claudeLimits:async()=>{
-      await ensureClaudeLimitsFolder(config.dataFolder);
-      const environment=claudeEnvironment(config);
-      return withinTime(readClaudeLimits(config.dataFolder,{enabled:true,environment,readCache:()=>readUsageCache(environment)}),20000);
-    },
   };
 }
 
@@ -259,7 +254,7 @@ export async function buildSnapshot(config,readers,{previous=null,now=new Date()
     try {return await readers.ledger(now);}
     catch(error) {return {failed:true,error};}
   };
-  const [activityRead,codexRead,quotaRead,claudeRead,limitsRead,projectTokens,grokRead,modelDrift,sessionsRead,ledgerRead]=await Promise.all([
+  const [activityRead,codexRead,quotaRead,claudeRead,limitsRead,projectTokens,grokRead,modelDrift,sessionsRead,ledgerRead,providerLimits]=await Promise.all([
     config.platform==='linux'?null:read('screenTime',raw=>{const {intervals:_i,trackingIntervals:_t,...safe}=cleanActivity(raw,host);return {...safe,checkedAt:at};}),
     read('codex',raw=>{
       const settings={...cleanSettings(raw,host),checkedAt:at};
@@ -274,6 +269,7 @@ export async function buildSnapshot(config,readers,{previous=null,now=new Date()
     readDrift(),
     read('sessions',value=>value),
     readLedger(),
+    readers.providerLimits?readers.providerLimits().catch(()=>({})):{},
   ]);
   const pick=(value,fallback,failed)=>value===null?fallback:value.failed?failed(value.error):value;
   const activity=config.platform==='linux' && config.sources.screenTime
@@ -317,7 +313,7 @@ export async function buildSnapshot(config,readers,{previous=null,now=new Date()
     activity:[activity,...peer(disconnected)],combined:{host:'Combined',status:'unavailable',checkedAt:at},
     tokens:[codex.tokens,...peer(disconnected)],combinedTokens:{host:'All',status:'unavailable',checkedAt:at},
     settings:[codex.settings],combinedSettings:{host:'All',status:'unavailable',checkedAt:at},
-    quota,claudeLimits,grokLimits,providerTokenSources:[claude],projectTokens:[projectTokens],modelDrift:[modelDrift],sessions:[sessions],
+    quota,claudeLimits,grokLimits,providerLimits,providerTokenSources:[claude],projectTokens:[projectTokens],modelDrift:[modelDrift],sessions:[sessions],
     ledger:[ledger,...peer(disconnected)],ledgerHistory:[ledgerHistory],configEcho:configEcho(config,at)};
   const history=Array.isArray(previous?.activityHistory)?previous.activityHistory.filter(row=>row?.host===host):[];
   data.activityHistory=retainActivityHistory(history,data.activity,at).filter(row=>row.host===host);
@@ -335,7 +331,7 @@ export async function buildSnapshot(config,readers,{previous=null,now=new Date()
   }));
   const result={data};
   attachProviderTokenEstimates(result);
-  const sources=[activity,codex.settings,codex.tokens,quota,claude,claudeLimits,grokLimits].filter(row=>!['not-connected','unsupported'].includes(row.status));
+  const sources=[activity,codex.settings,codex.tokens,quota,claude,claudeLimits,grokLimits,...Object.values(providerLimits)].filter(row=>!['not-connected','unsupported','off'].includes(row.status));
   const sourcesRead=sources.filter(row=>row.status==='ok').length;
   return {data,status:{state:sources.length && sourcesRead===sources.length?'ok':'partial',sourcesRead,sourcesConfigured:sources.length}};
 }

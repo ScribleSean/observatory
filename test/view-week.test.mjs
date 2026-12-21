@@ -284,6 +284,19 @@ test('a computer or tool that could not be read makes totals, shares and paces U
   assert.equal(plus.tools.find(tool=>tool.id==='claude').usd,two.tools.find(tool=>tool.id==='claude').usd);
 });
 
+test('a computer last heard from before this week began adds nothing to this week and leaves the rest known',()=>{
+  const now2=joined(feed()),reset=Date.parse(feed().week.windows.find(window=>window.engine==='claude' && window.durationMinutes===10080).resetsAt);
+  const stale=joined(feed(summary=>{
+    const row=structuredClone(summary.week.ledger[0]);
+    row.host='Linux';
+    for(const tool of row.tools)for(const part of tool.periods){part.end=new Date(reset-8*24*HOUR).toISOString();part.windowKnown=false;}
+    summary.week.ledger.push(row);
+    return summary;}));
+  assert.equal(stale.engines.get('claude').usd,now2.engines.get('claude').usd);
+  assert.equal(stale.engines.get('claude').shareKind,'week');
+  assert.equal(stale.sessions.filter(session=>session.tool==='claude').length,now2.sessions.filter(session=>session.tool==='claude').length);
+});
+
 test('shares are of the week only for a real weekly window, else they are shares of spend everywhere',()=>{
   const guessed=summary=>{for(const row of summary.week.ledger)for(const tool of row.tools)for(const part of tool.periods)part.windowKnown=false;return summary;};
   const join=joined(feed(guessed));

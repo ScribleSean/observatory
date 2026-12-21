@@ -23,6 +23,7 @@ export const STRINGS = {
     "notCollected": "Not collected yet",
     "enableLimits": "Not connected",
     "signIn": "Sign in to {name}",
+    "estimated": "estimated",
     "noReading": "No reading available",
     "notReported": "Not reported",
     "resetUnknown": "Reset: Unknown",
@@ -101,6 +102,12 @@ export const STRINGS = {
     "branch": "on the same branch",
     "repo": "in different folders"
   },
+  "rates": {
+    "percent": "{value}%/h",
+    "usd": "${value}/h",
+    "estimated": "{rate} est.",
+    "none": "No use yet"
+  },
   "glance": {
     "weekUsed": "{percent} of the week used",
     "windowUsed": "{percent} of the {window} limit used",
@@ -110,7 +117,7 @@ export const STRINGS = {
     "oneSession": "1 session",
     "sessions": "{count} sessions",
     "perHour": "{sessions}, {rate}% per hour",
-    "sessionRate": "{rate}%/h",
+    "perHourAbout": "{sessions}, about {rate}% per hour",
     "noneRunning": "None",
     "updatedAt": "Updated {time}",
     "iconTip": "{percent} used, {pace}",
@@ -128,8 +135,6 @@ export const STRINGS = {
     "iconTipNamed": "{name}: {tip}",
     "shortWeek": "week",
     "shortHours": "{value}h",
-    "noLimitData": "No limit data",
-    "noLocalLimits": "{name} shares no limits locally",
     "offInSettings": "Off in settings",
     "notSetUp": "Not set up",
     "signedOut": "Signed out",
@@ -340,6 +345,7 @@ export const STRINGS = {
     "tooEarly": "Too early to forecast",
     "earlyHeadline": "{name}: {phrase}",
     "earlySentence": "{name}: {phrase}.",
+    "estimated": "is at about {percent} by estimate",
     "noReading": "has no current reading",
     "resets": "Resets {time}",
     "beforeResetHour": "1 hour before the reset",

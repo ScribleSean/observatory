@@ -90,16 +90,17 @@ const GLANCES = {
         win('model:fable', 'Fable weekly', '88%', 0.88, 'Fri 5 PM', false, { tone: 'low' })] },
       { engine: 'codex', name: 'Codex', note: null, binding: 'secondary', windows: [
         win('primary', '5-hour', 'Unknown', null, null, false, { tone: 'muted' }), win('secondary', 'Weekly', '19%', 0.19, 'Mon 6 PM', true, { tone: 'muted', asOf: 'as of Nov 18, 4:26 AM' })] },
-      { engine: 'grok', name: 'Grok', note: 'No limit data', binding: null, windows: [] },
-      { engine: 'gemini', name: 'Gemini', note: 'Gemini shares no limits locally', binding: null, windows: [] }] },
+      { engine: 'grok', name: 'Grok', note: null, binding: null, windows: [win('weekly', 'Weekly', '23%', 0.23, 'Tue 5:30 PM', false, { tone: 'muted', asOf: 'estimated', basis: '4 requests on this computer' })] },
+      { engine: 'gemini', name: 'Gemini', note: null, binding: 'weekly', windows: [
+        win('five_hour', '5-hour', '24%', 0.24, 'Wed 12:15 PM'), win('weekly', 'Weekly', '28%', 0.28, 'Sun 9 AM', true)] }] },
   'no provider has limit data': { ...base, running: null, flag: null,
     headline: { engine: null, text: 'Claude is signed out. Grok has 4 requests today.', tone: 'unknown', used: 'Used: Unknown', resets: null, fraction: null },
     limits: [],
     providers: [
       { engine: 'claude', name: 'Claude', note: 'Signed out', binding: null, windows: [] },
       { engine: 'codex', name: 'Codex', note: 'Off in settings', binding: null, windows: [] },
-      { engine: 'grok', name: 'Grok', note: 'No limit data  ·  4 requests today', binding: null, windows: [] },
-      { engine: 'gemini', name: 'Gemini', note: 'Gemini shares no limits locally', binding: null, windows: [] }] },
+      { engine: 'grok', name: 'Grok', note: 'No recent reading  ·  4 requests today', binding: null, windows: [] },
+      { engine: 'gemini', name: 'Gemini', note: 'Not set up', binding: null, windows: [] }] },
 };
 
 // The rule of PanelState.folded in Glance.swift: a row is left out of the list when it names a readout entry (its

@@ -126,7 +126,8 @@ export function LimitsBody({ vm, grok, readings, byDevice, now, timeZone }: Limi
   const claude = vm.engines.find(engine => engine.engine === 'claude');
   const codex = vm.engines.find(engine => engine.engine === 'codex');
   const weekly = weeklyOf(claude), fiveHour = fiveHourOf(claude);
-  if (!claude && !codex && !grok) return <StateView title="No limits are on" line="Turn on claudeLimits, codexLimits or grokLimits under sources in observatory.config.json. See Settings." />;
+  const others = vm.engines.filter(engine => !['claude', 'codex', 'grok'].includes(engine.engine));
+  if (!claude && !codex && !grok && !others.length) return <StateView title="No limits are on" line="Turn on claudeLimits, codexLimits or grokLimits under sources in observatory.config.json. See Settings." />;
   const state = weekly ? windowNow(weekly, now) : null;
   const past = weekly ? pastRows(weekly, timeZone) : [];
   const lastFour = past.slice(0, 4).filter(row => row.used !== null);
@@ -216,6 +217,7 @@ export function LimitsBody({ vm, grok, readings, byDevice, now, timeZone }: Limi
           {codex.windows.length ? <LimitMeter engine={codex} now={now} timeZone={timeZone} /> : <Empty title={UNKNOWN} line="Codex has not reported a limit yet." />}
         </Block>
       )}
+      {others.map(engine => <Block key={engine.engine} title={engine.name}><LimitMeter engine={engine} now={now} timeZone={timeZone} /></Block>)}
       </Tail>
     </div>
   );
