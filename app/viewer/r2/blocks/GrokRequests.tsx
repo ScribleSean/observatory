@@ -21,7 +21,8 @@ export const weeklyUsed = (weekly: { remaining: number | null; basis?: string })
   `${Math.round(100 - weekly.remaining!)}% used${weekly.basis === undefined ? '' : `, ${labelled(weekly, null)}`}`;
 
 /** "36% used · Resets Sat 10 AM" with the stored reset label, or Unknown until the app caches a reading. */
-export function weeklyText(weekly: GrokRequestsVM['weekly'], timeZone: string, now: number) {
+export function weeklyText(weekly: GrokRequestsVM['weekly'], timeZone: string, now: number, counted: string | null = null) {
+  if (!weekly && counted) return counted;
   if (!weekly || weekly.remaining === null) return 'Unknown until the app caches it';
   const resets = weekly.resets ?? (weekly.resetsAt ? `Resets ${dayClock(weekly.resetsAt, timeZone, now)}` : null);
   return `${weeklyUsed(weekly)}${resets ? ` · ${resets}` : ''}`;
@@ -35,7 +36,7 @@ export function GrokRequestsRow({ vm, label }: { vm: GrokRequestsVM; label: stri
       <div className="h"><span>Grok requests</span><span>{label}</span></div>
       <div className="h" style={{ marginTop: 2 }}>
         {total === null ? <b className="unk">{UNKNOWN}</b> : <b>{total.toLocaleString('en-US')}<small>{total === 1 ? 'request' : 'requests'}</small></b>}
-        <span>{total === null && vm.total.atLeast ? vm.total.atLeast.text : vm.weekly && vm.weekly.remaining !== null ? `weekly limit ${weeklyUsed(vm.weekly)}` : 'weekly limit Unknown'}</span>
+        <span>{total === null && vm.total.atLeast ? vm.total.atLeast.text : vm.weekly && vm.weekly.remaining !== null ? `weekly limit ${weeklyUsed(vm.weekly)}` : vm.counted ? 'weekly limit not read yet' : 'weekly limit Unknown'}</span>
       </div>
       <Spark days={vm.days} />
     </div>
@@ -61,7 +62,8 @@ export function GrokRequests({ vm, timeZone, today, now }: { vm: GrokRequestsVM;
           <span>Yesterday</span>
           <span>{!yesterday || yesterday.value === null ? UNKNOWN : plural(yesterday.value, 'request')}</span>
           <span>Weekly limit</span>
-          <span>{weeklyText(vm.weekly, timeZone, now)}</span>
+          <span>{weeklyText(vm.weekly, timeZone, now, vm.counted)}</span>
+          {vm.next && <><span>To read it</span><span>{vm.next}</span></>}
           {vm.weekly?.basis && <><span>Estimated from</span><span>{vm.weekly.basis}</span></>}
         </div>
       </div>

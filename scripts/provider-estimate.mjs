@@ -1,11 +1,14 @@
 // Fills in the limit windows a provider gave no current number for, from use counted on this computer. Every number
 // made here is marked source 'estimated' and says what it is based on. A current live number is never replaced.
+// A window with nothing to measure against gets a count of its use instead, kept apart from the windows (`counts`), so
+// no reader of limits can take it for one.
 import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {privateFolder} from '../lib/private-folder.mjs';
 import {writeJsonAtomic} from '../lib/atomic-file.mjs';
 import {readingFresh,ENGINE_OFF_MS} from '../lib/freshness.mjs';
 import {publishedLimit} from './plan-limits.mjs';
+import strings from '../lib/strings.json' with {type:'json'};
 
 const MINUTE=60000;
 // A window this short starts with the first use after a reset. A longer one repeats on a fixed schedule.
@@ -73,20 +76,25 @@ export async function loadReadings(dataFolder,id) {
   } catch {return {};}
 }
 
+/** Whether no limit of this provider was ever read live on this computer. */
+export const neverRead=async(dataFolder,id)=>Object.keys(await loadReadings(dataFolder,id)).length===0;
+
 export async function saveReadings(dataFolder,id,windows) {
   await writeJsonAtomic(path.join(await privateFolder(dataFolder,'private-providers'),`${id}.json`),{version:1,windows});
 }
 
 /**
- * A source with its live windows kept and every expected window without a current number estimated.
+ * A source with its live windows kept and every expected window without a current number estimated, or counted when
+ * nothing measures it. Signed out, a provider that was never read is counted only.
  * @param {any} ctx the adapter context (scripts/providers/index.mjs)
  * @param {{id:string, name:string}} adapter
  * @param {any} source what the adapter read live
- * @param {{expect:{bucket:string,window:string,durationMinutes:number}[], onlySeen?:boolean, events:(since:number)=>Promise<number[]|null>}} options
+ * @param {{expect:{bucket:string,window:string,durationMinutes:number}[], onlySeen?:boolean, next?:string|null, events:(since:number)=>Promise<number[]|null>}} options
  *   onlySeen: a plan can lack a window, so once any window has been read, only those are expected.
+ *   next: what the user can do so the limit can be read, a short phrase that is true now. Shown until the first reading.
  */
-export async function fillWindows(ctx,{id,name},source,{expect,onlySeen=false,events}) {
-  if(['not-connected','needs-auth','unsupported'].includes(source.status))return source;
+export async function fillWindows(ctx,{id,name},source,{expect,onlySeen=false,next=null,events}) {
+  if(['not-connected','unsupported'].includes(source.status))return source;
   const {now,config}=ctx;
   const saved=await loadReadings(config.dataFolder,id);
   const live=(Array.isArray(source.windows)?source.windows:[]).map(window=>({...window,checkedAt:window.checkedAt ?? source.checkedAt}));
@@ -100,6 +108,8 @@ export async function fillWindows(ctx,{id,name},source,{expect,onlySeen=false,ev
     changed=true;
   }
   if(changed)try {await saveReadings(config.dataFolder,id,saved);} catch {}
+  const signedOut=source.status==='needs-auth',unread=!Object.keys(saved).length;
+  if(signedOut && !unread)return source;
   // A reading holds until its reset, for a day at most. One with no reset holds only while it is fresh. When a read
   // fails, the last one that still holds stands, shown with its date.
   const lasts=Object.values(saved).map(entry=>entry?.last).filter(readable);
@@ -109,7 +119,7 @@ export async function fillWindows(ctx,{id,name},source,{expect,onlySeen=false,ev
   const seen=lasts.filter(last=>expect.some(def=>def.bucket===last.bucket));
   const wanted=(onlySeen && seen.length?seen:expect)
     .filter(def=>!(source.notReported ?? []).includes(def.window) && !kept.some(window=>keyOf(window)===keyOf(def)));
-  const made=[];
+  const made=[],counts=[];
   for(const def of wanted) {
     const {last=null,measured=null}=isObject(saved[keyOf(def)])?saved[keyOf(def)]:{};
     const good={last:readable(last)?last:null,measured:readable(measured)?measured:null};
@@ -117,13 +127,17 @@ export async function fillWindows(ctx,{id,name},source,{expect,onlySeen=false,ev
     const since=Math.min(now-length,...[good.measured,good.last].filter(Boolean).map(window=>(ms(window.resetsAt) ?? ms(window.checkedAt))-length));
     let times=null;
     try {times=await events(since);} catch {}
-    const window=estimateWindow({id,name,def,...good,events:times,now,plan:{detected:source.plan,configured:config.providers?.[id]?.plan}});
+    const window=signedOut?null:estimateWindow({id,name,def,...good,events:times,now,plan:{detected:source.plan,configured:config.providers?.[id]?.plan}});
     if(window)made.push(window);
+    else if(times)counts.push({bucket:def.bucket,window:def.window,durationMinutes:def.durationMinutes,
+      count:times.filter(at=>at>now-length && at<=now).length,checkedAt:new Date(now).toISOString(),seen:good.last!==null});
   }
   const windows=[...kept.map(window=>({...window,source:'live'})),...made].sort((a,b)=>a.durationMinutes-b.durationMinutes);
-  if(!windows.length)return {...source,windows};
+  const advice=!unread || !wanted.length?null:signedOut?strings.counts.signIn:next ?? (windows.length || counts.length?null:strings.counts.trying);
+  source={...source,windows,...(counts.length?{counts}:{}),...(advice?{next:advice}:{})};
+  if(!windows.length)return source;
   // The source is as new as its newest window, which is now for an estimate with nothing live beside it.
   const newest=Math.max(...(kept.length?kept:made).map(window=>ms(window.checkedAt)));
   const status=kept.length && ['ok','stale'].includes(source.status)?source.status:readingFresh(newest,now)?'ok':'stale';
-  return {...source,status,checkedAt:new Date(newest).toISOString(),windows};
+  return {...source,status,checkedAt:new Date(newest).toISOString()};
 }

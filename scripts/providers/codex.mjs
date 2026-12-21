@@ -1,10 +1,10 @@
 // Codex, live from the Codex client. When the client cannot answer, the rate limits Codex itself recorded in its
 // newest session log are the last live reading.
-import {open,readdir} from 'node:fs/promises';
+import {open,readdir,stat} from 'node:fs/promises';
 import path from 'node:path';
 import {collectQuota,findCodexExecutable} from '../collect-quota.mjs';
 import {findWindowsQuotaClient,readWindowsQuotaSnapshot} from '../windows-quota.mjs';
-import {fillWindows} from '../provider-estimate.mjs';
+import {fillWindows,neverRead} from '../provider-estimate.mjs';
 import {requestTimes} from '../provider-events.mjs';
 
 const EXPECT=[{bucket:'codex',window:'primary',durationMinutes:300},{bucket:'codex',window:'secondary',durationMinutes:10080}];
@@ -46,16 +46,22 @@ async function newestRecorded(folder) {
 }
 
 export const adapter={id:'codex',name:'Codex',setting:'codexLimits',
-  async read(ctx,{quota=collectQuota}={}) {
+  async read(ctx,{quota=collectQuota,find=null}={}) {
     const {config,home,environment}=ctx;
+    const resolveExecutable=find ?? (config.platform==='windows'?()=>findWindowsQuotaClient({configured:config.codexPath})
+      :()=>findCodexExecutable({runtime:config.dataFolder,configured:config.codexPath}));
     let source=await quota(config.dataFolder,config.platform!=='windows'
-      ?{enabled:true,resolveExecutable:()=>findCodexExecutable({runtime:config.dataFolder,configured:config.codexPath})}
-      :{enabled:true,resolveExecutable:()=>findWindowsQuotaClient({configured:config.codexPath}),readSnapshot:readWindowsQuotaSnapshot});
-    const sessions=path.join(environment.CODEX_HOME || path.join(home,'.codex'),'sessions');
+      ?{enabled:true,resolveExecutable}
+      :{enabled:true,resolveExecutable,readSnapshot:readWindowsQuotaSnapshot});
+    const folder=environment.CODEX_HOME || path.join(home,'.codex'),sessions=path.join(folder,'sessions');
     if(source.status!=='ok' && source.status!=='needs-auth') {
       const recorded=await newestRecorded(sessions).catch(()=>null);
       if(recorded && !(Date.parse(source.checkedAt)>=Date.parse(recorded.checkedAt)))source={...source,status:'stale',...recorded};
     }
-    return fillWindows(ctx,adapter,source,{expect:EXPECT,onlySeen:true,events:since=>requestTimes({folders:[sessions],name:/\.jsonl$/,
+    // Neither a Codex folder nor a client: Codex is not on this computer.
+    const missing=source.status==='unavailable' && !source.windows?.length && await neverRead(config.dataFolder,'codex') &&
+      !await resolveExecutable().then(()=>true,()=>false);
+    if(missing && !await stat(folder).then(()=>true,()=>false))return {...source,status:'not-connected',windows:[]};
+    return fillWindows(ctx,adapter,source,{expect:EXPECT,onlySeen:true,next:missing?'Install Codex to read this limit':null,events:since=>requestTimes({folders:[sessions],name:/\.jsonl$/,
       line:'"user_message"',request:row=>row.type==='event_msg' && row.payload?.type==='user_message',time:'timestamp',since})});
   }};

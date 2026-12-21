@@ -38,6 +38,7 @@ npm run setup
 
 Setup writes a settings file, builds the dashboard and the menu bar app (a tray app on Windows) inside the folder, and starts it now and at login. Click the telescope, then **Open dashboard**. The dashboard runs at http://127.0.0.1:5601, listens on 127.0.0.1 only and accepts only GET and HEAD requests.
 
+- Setup ends by reading each limit once and says what it found, or what to do (for example sign in).
 - Preview what setup will do: `npm run setup -- --dry-run`.
 - Agents: setup asks no questions, so an agent can run it. On a Mac without the Xcode Command Line Tools, `xcode-select --install` opens a dialog the person has to accept first.
 - Update: `npm run update`. It fast-forwards, keeps your own changes saved with `npm run patch:save -- <name>`, and runs setup again. Add `-- --dry-run` to see what would change first. [Updating](docs/UPDATING.md) has the patch workflow, exit codes and steps a coding agent can follow.

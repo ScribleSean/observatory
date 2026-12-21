@@ -1,7 +1,9 @@
 // What each provider publishes about the size of its plan limits, in one place so it is easy to update. Used only
 // when there is no live reading to measure against (scripts/provider-estimate.mjs).
 // `plans` maps a plan to its limit per window length in minutes. A provider that publishes no number has none, and
-// its estimates are scaled from its last live reading instead.
+// its estimates are scaled from its last live reading instead. Before the first one, its use is counted, never a percent.
+// Checked on the official pages on 2026-12-21: Claude (Pro, Max and Ultra), Grok, and the 5-hour and weekly Gemini limits
+// in Antigravity publish no size, only comparisons between plans or nothing. Do not add one from anywhere else.
 export const PLAN_LIMITS=Object.freeze({
   claude:{checked:'2026-12-21',source:'https://support.claude.com',defaultPlan:null,plans:{}},
   codex:{checked:'2026-12-21',source:'https://learn.chatgpt.com/docs/pricing.md',defaultPlan:'plus',

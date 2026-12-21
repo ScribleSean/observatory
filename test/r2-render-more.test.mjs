@@ -27,6 +27,7 @@ const { TokensBody } = await load('/app/viewer/r2/views/Tokens.tsx');
 const { ScreenTimeBody } = await load('/app/viewer/r2/views/ScreenTime.tsx');
 const { DriftBody, setupRows } = await load('/app/viewer/r2/views/Drift.tsx');
 const { GrokRequestsRow } = await load('/app/viewer/r2/blocks/GrokRequests.tsx');
+const { LimitMeter } = await load('/app/viewer/r2/blocks/LimitMeter.tsx');
 const { SettingsBody, firstLedgerDate, COLLECT_EVERY_MINUTES } = await load('/app/viewer/r2/views/Settings.tsx');
 const { dayColumns, Columns, PLOT, barHint, tapAction, drillUnit } = await load('/app/viewer/r2/views/parts.tsx');
 
@@ -140,6 +141,25 @@ test('an estimate says so on Limits and the Overview, beside an older live readi
   }
   const vm = { total: num(3, '3', { unit: 'requests' }), days: [], weekly: { remaining: 90, resetsAt: null, checkedAt: null, resets: null, basis: '3 requests' } };
   assert.ok(html(createElement(GrokRequestsRow, { vm, label: 'This week' })).includes('weekly limit 10% used, estimated'));
+});
+
+test('a limit that was never read shows its count and what to do on Limits and the Overview, with no percent or bar', () => {
+  const at = new Date(NOW).toISOString();
+  const count = (bucket, window, durationMinutes, value) => ({ bucket, window, durationMinutes, count: value, checkedAt: at, seen: false });
+  const source = (provider, counts, next) => ({ status: 'unavailable', provider, scope: 'account', windows: [], ...(counts.length ? { counts } : {}), next });
+  const snapshot = ownSnapshot('Mac', NOW, value => ({ ...value,
+    claudeLimits: { ...source('Claude Code', [count('claude', 'five_hour', 300, 37), count('claude', 'seven_day', 10080, 212)], 'Sign in to see this limit'), status: 'needs-auth' },
+    quota: source('Codex', [], 'Install Codex to read this limit'),
+    grokLimits: source('Grok', [count('grok', 'weekly', 10080, 9)], 'Open Grok Bot once to read this limit'),
+    providerLimits: { gemini: source('Gemini', [count('gemini', 'weekly', 10080, 5)], 'Set up the agy CLI to read this limit') } }));
+  const seen = combine([{ host: 'Mac', snapshot }], { now: NOW });
+  const scope = { devices: ['Mac'], range: { unit: 'week', anchor: '2026-11-18' }, sources: ['claude', 'codex', 'grok'] };
+  const limits = clean(html(createElement(Limits, { snapshot: seen, scope, now: NOW })).replace(/<!-- -->/g, ''), 'Limits');
+  assert.ok(limits.includes('37<small>requests</small>') && limits.includes('212<small>requests</small>'), 'the strip');
+  for (const text of ['Install Codex to read this limit', 'Set up the agy CLI to read this limit', 'Open Grok Bot once to read this limit', '9 requests on Test Mac, limit not read yet', '5 requests']) assert.ok(limits.includes(text), text);
+  assert.doesNotMatch(limits, /\d+%<|% used/, 'no percent anywhere');
+  const meters = html(createElement(LimitMeter, { engine: buildOverview(seen, scope, { now: NOW }).limits.find(engine => engine.engine === 'claude'), now: NOW, timeZone: 'UTC' }));
+  assert.ok(meters.includes('37 requests') && meters.includes('on Test Mac, limit not read yet') && !meters.includes('%') && !meters.includes('role="meter"'));
 });
 
 test('a limit used up by estimate is flagged as an estimate', () => {

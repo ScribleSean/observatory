@@ -8,7 +8,7 @@
 //   setting   The `sources` key that turns it on, for the providers that have one. Without it the provider is read
 //             unless the config says `"providers": {"<id>": {"limits": false}}`.
 //   read(ctx) => {status, checkedAt, plan?, windows: [{bucket, window, durationMinutes, remainingPercent, resetsAt,
-//             checkedAt, source: 'live' | 'estimated', basis?}]}
+//             checkedAt, source: 'live' | 'estimated', basis?}], counts?, next?}
 //
 //   ctx is {config, now, home, environment, timeZone}. `window` is a stable id and `durationMinutes` gives the label.
 //   `resetsAt` is null for a window that has not started. `status` is ok, stale, unavailable, needs-auth or
@@ -19,6 +19,10 @@
 //      uses its own sign-in. An adapter reads no credential.
 //   2. Estimated, by fillWindows (scripts/provider-estimate.mjs): requests counted in the tool's local logs, scaled
 //      from the last live reading or measured against the published limit (scripts/plan-limits.mjs).
+//   3. Counted, also by fillWindows, when nothing measures the requests: `counts` holds {bucket, window, durationMinutes,
+//      count, checkedAt, seen} for the window's length. A count is never a percent and is not one of the `windows`.
+// `next` is a short phrase that says what the user can do so a limit that was never read can be. fillWindows says to sign
+// in when the status is needs-auth, and an adapter passes it any other advice that is true for its tool.
 // A provider shows the windows it really has. A window its provider does not have is left out, never estimated.
 // An estimate is always labelled. It never outranks a live reading in the menu bar, never enters the limit history and
 // never steers the agent status.
@@ -42,6 +46,18 @@ export async function loadAdapters(from=folder) {
 
 export const providerContext=(config,{now=Date.now(),timeZone='UTC',home=homedir(),environment=process.env}={})=>({config,now,timeZone,home,environment});
 
+const failed=adapter=>({provider:adapter.name,scope:'account',status:'unavailable',windows:[]});
+
+/** Every adapter with what it read, or status off when the settings turn it off. One that fails stops no other. */
+export async function readEveryProvider(context,{adapters=null,done=()=>{}}={}) {
+  await Promise.all((adapters ?? await loadAdapters()).map(async adapter=>{
+    const {config}=context,on=adapter.setting?config.sources?.[adapter.setting]===true:config.providers?.[adapter.id]?.limits!==false;
+    let source;
+    try {source=on?await adapter.read(context):{status:'off',windows:[]};} catch {source=failed(adapter);}
+    done(adapter,source);
+  }));
+}
+
 /** Reads one adapter by id. */
 export async function readProvider(id,context) {
   const adapter=(await loadAdapters()).find(entry=>entry.id===id);
@@ -52,9 +68,8 @@ export async function readProvider(id,context) {
 export async function readOtherProviders(context,adapters=null) {
   const others=(adapters ?? await loadAdapters()).filter(adapter=>!adapter.setting);
   return Object.fromEntries(await Promise.all(others.map(async adapter=>{
-    const base={provider:adapter.name,scope:'account'};
-    if(context.config.providers?.[adapter.id]?.limits===false)return [adapter.id,{...base,status:'off',windows:[]}];
-    try {return [adapter.id,{...base,...await adapter.read(context)}];}
-    catch {return [adapter.id,{...base,status:'unavailable',windows:[]}];}
+    if(context.config.providers?.[adapter.id]?.limits===false)return [adapter.id,{...failed(adapter),status:'off'}];
+    try {return [adapter.id,{provider:adapter.name,scope:'account',...await adapter.read(context)}];}
+    catch {return [adapter.id,failed(adapter)];}
   })));
 }

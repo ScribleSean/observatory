@@ -24,7 +24,7 @@ struct LimitRow: Identifiable, Equatable {
   // The readout entry whose number this row repeats (glance.json "readout"), so the panel lists it once.
   var readout: String? = nil
   // The whole row in words, for VoiceOver and the tooltip, so nothing cut short is lost.
-  var label: String { [name, percent == "Unknown" || percent == "Off" ? percent : "\(percent) used", resets.map { "resets \($0)" }, asOf].compactMap { $0 }.joined(separator: ", ") }
+  var label: String { [name, percent.hasSuffix("%") ? "\(percent) used" : percent, resets.map { "resets \($0)" }, asOf].compactMap { $0 }.joined(separator: ", ") }
 }
 
 // One number of the readout (glance.json "icon.readout", lib/glance-view.mjs): the limit closest to running out
@@ -55,7 +55,9 @@ struct WindowRow: Identifiable, Equatable {
   // What an estimated value is based on, for the tooltip and VoiceOver.
   var basis: String? = nil
   let binding: Bool
-  var label: String { [window, percent == "Unknown" || percent == "Off" ? percent : "\(percent) used", resets.map { "resets \($0)" }, asOf, basis, binding ? "runs out first" : nil].compactMap { $0 }.joined(separator: ", ") }
+  // "37 requests": a count of use for a limit that was never read. It is no share, so it gets no bar.
+  var counted: Bool { fraction == nil && percent.first?.isNumber == true && !percent.hasSuffix("%") }
+  var label: String { [window, percent.hasSuffix("%") ? "\(percent) used" : percent, resets.map { "resets \($0)" }, asOf, basis, binding ? "runs out first" : nil].compactMap { $0 }.joined(separator: ", ") }
 }
 
 // Every provider, with each window it has, or one short phrase when Observatory reads no limit for it.
@@ -126,6 +128,8 @@ struct PanelState: Equatable {
   var sessions: [SessionRow] = []
   var flag: FlagRow?
   var updatedText: String?
+  // When to read again sooner than usual: a provider that is set up has not been read yet (scripts/first-reading.mjs).
+  var retryAt: Date?
   // The menu bar icon, as lib/glance-view.mjs decided it (glance.json "icon"). Without one (no glance.json, an older
   // one, or the combined.json fallback) nothing is known: the stale shape and Unknown, never Off.
   var icon = Mark.State.stale
@@ -222,6 +226,7 @@ struct PanelState: Equatable {
     var state = PanelState(now: now)
     state.updated = date(json["updatedAt"])
     state.updatedText = json["updated"] as? String
+    state.retryAt = date(json["retryAt"])
     // Nothing read yet: the first-run notice, the same as with no snapshot at all.
     if json["collecting"] as? Bool == true { state.notice = .collecting }
     let bar = json["bar"] as? [String: Any] ?? [:]
@@ -643,7 +648,7 @@ struct PanelView: View {
               .accessibilityElement(children: .ignore)
               .accessibilityLabel("\(provider.name) \(window.label)")
               bar(window.fraction, palette.provider(provider.id), palette, height: 4)
-                .frame(minWidth: 16, idealWidth: 48, maxWidth: 48).measured("window.\(provider.id).\(window.id).bar").accessibilityHidden(true)
+                .frame(minWidth: 16, idealWidth: 48, maxWidth: 48).opacity(window.counted ? 0 : 1).measured("window.\(provider.id).\(window.id).bar").accessibilityHidden(true)
               windowText(window.percent, window).monospacedDigit().foregroundStyle(toneColor(window.tone, palette)).fixedSize()
                 .gridColumnAlignment(.trailing).measured("window.\(provider.id).\(window.id).value").accessibilityHidden(true)
               Text(window.resets ?? "").font(font(11.5)).foregroundStyle(palette.muted).fixedSize()
@@ -681,7 +686,7 @@ struct PanelView: View {
                   windowText(window.window, window).lineLimit(1).truncationMode(.tail).measured("window.\(provider.id).\(window.id).name")
                   Spacer(minLength: 8)
                   bar(window.fraction, palette.provider(provider.id), palette, height: 4)
-                    .frame(minWidth: 16, idealWidth: 48, maxWidth: 48).measured("window.\(provider.id).\(window.id).bar")
+                    .frame(minWidth: 16, idealWidth: 48, maxWidth: 48).opacity(window.counted ? 0 : 1).measured("window.\(provider.id).\(window.id).bar")
                 }
                 pair(windowText(window.percent, window).monospacedDigit().foregroundStyle(toneColor(window.tone, palette))
                        .measured("window.\(provider.id).\(window.id).value"),
@@ -1175,7 +1180,10 @@ final class Glance: NSObject, NSApplicationDelegate, NSWindowDelegate {
     show()
     runTick()
     Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in self?.runTick() }
-    Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.show() }
+    Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+      self?.show()
+      self?.retryIfDue()
+    }
   }
 
   func applicationWillTerminate(_ note: Notification) {
@@ -1250,6 +1258,11 @@ final class Glance: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
   var tickStarted = Date.distantPast
   static let refreshOnOpen: TimeInterval = 60
+
+  // One tick for each retryAt: a tick that started after it has already answered it.
+  func retryIfDue() {
+    if let retry = model.state.retryAt, retry <= Date(), tickStarted < retry { runTick() }
+  }
 
   @objc func runTick() {
     if let running = tick, running.isRunning {

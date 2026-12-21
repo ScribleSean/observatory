@@ -100,6 +100,16 @@ const GLANCES = {
       { engine: 'claude', name: 'Claude', note: null, binding: 'five_hour', windows: [win('five_hour', '5-hour', '100%', 1, 'Wed 11:45 AM', true), win('seven_day', 'Weekly', '45%', 0.45, 'Fri 5 PM')] },
       { engine: 'grok', name: 'Grok', note: null, binding: 'weekly', windows: [win('weekly', 'Weekly', '23%', 0.23, 'Tue 5:30 PM', true, { tone: 'muted', asOf: 'as of Sun 10:21 PM' })] },
       { engine: 'gemini', name: 'Gemini', note: 'as of Sun 10:21 PM', binding: null, windows: [] }] },
+  // A new user: counts of use, and what to do about a limit that was never read.
+  'nothing was read yet': { ...base, running: null, flag: null,
+    headline: { engine: null, text: 'Claude is signed out.', tone: 'unknown', used: 'Used: Unknown', resets: null, fraction: null },
+    limits: [limit('claude', 'Claude weekly', '1212 requests', null, null, { asOf: 'on this computer, no current limit reading' }), limit('grok', 'Grok', 'Not read', null, null, { asOf: 'Open Grok Bot once to read this limit' })],
+    providers: [
+      { engine: 'claude', name: 'Claude', note: 'Install Claude Code to read this limit', binding: null, windows: [
+        win('five_hour', '5-hour', '37 requests', null, null, false, { asOf: 'on this computer, limit not read yet' }), win('seven_day', 'Weekly', '1212 requests', null, null, false, { asOf: 'on this computer, no current limit reading' })] },
+      { engine: 'codex', name: 'Codex', note: 'No reading yet, trying again', binding: null, windows: [] },
+      { engine: 'grok', name: 'Grok', note: 'Open Grok Bot once to read this limit', binding: null, windows: [] },
+      { engine: 'gemini', name: 'Gemini', note: 'Set up the agy CLI to read this limit', binding: null, windows: [] }] },
   'no provider has limit data': { ...base, running: null, flag: null,
     headline: { engine: null, text: 'Claude is signed out. Grok has 4 requests today.', tone: 'unknown', used: 'Used: Unknown', resets: null, fraction: null },
     limits: [],

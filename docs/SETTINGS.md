@@ -65,7 +65,13 @@ Gemini's 5-hour and weekly limits come from the installed Antigravity CLI (`agy 
 
 ## Estimates
 
-A limit is read live from the provider's own tool when it can be. When it cannot, Observatory counts requests in that tool's local logs and marks the number "estimated". The count is scaled from the last live reading, or measured against the published limit in `scripts/plan-limits.mjs`. Requests made on another computer are not counted. An estimate does not lead the menu bar icon and is not forecast.
+A limit is read live from the provider's own tool when it can be. When it cannot, Observatory counts requests in that tool's local logs and marks the number "estimated". The count is scaled from the last live reading, or measured against the published limit in `scripts/plan-limits.mjs`. Requests made on another computer are not counted. An estimate leads the menu bar icon only while no provider has a live reading, and is then marked, as in "~60%". It is not forecast.
+
+Some limits publish no size: Claude, Grok, and the 5-hour and weekly Gemini limits. Until the first live reading there is nothing to measure against, so the row shows the plain count of requests in that window's length, for example "37 requests" with "on this computer, limit not read yet". A count is not a percent. It has no bar, never leads the icon or the headline and is not forecast. With several computers, a live reading or an estimate from any of them comes before a count, and a count added up from two says "on 2 computers". The first live reading replaces it.
+
+When a limit was never read, the row also says what to do, for example "Sign in to see this limit". "Not set up" means the tool is not installed on this computer.
+
+Setup takes a first reading before it finishes and prints one line for each provider. It stops after 45 seconds, and a failed reading does not fail setup. While a provider that is set up has never been read, Observatory tries again after about a minute, up to three times, then goes back to every five minutes. It never asks a provider sooner than that provider's own wait after a failure.
 
 Each provider is one file in `scripts/providers/`. The interface is described in `scripts/providers/index.mjs`.
 
