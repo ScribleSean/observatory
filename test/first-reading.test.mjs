@@ -10,7 +10,7 @@ import {glanceView} from '../lib/glance-view.mjs';
 import {agentStatus} from '../lib/agent-status.mjs';
 import {buildLimits} from '../lib/view-r2.mjs';
 import {describe} from '../scripts/status.mjs';
-import {providerContext} from '../scripts/providers/index.mjs';
+import {providerContext,readOtherProviders,readProvider} from '../scripts/providers/index.mjs';
 import {fillWindows} from '../scripts/provider-estimate.mjs';
 import {adapter as claude} from '../scripts/providers/claude.mjs';
 import {adapter as codex} from '../scripts/providers/codex.mjs';
@@ -39,14 +39,14 @@ test('a window that was never read and has no published size is counted, never g
   assert.equal(source.next,undefined,'the count is there, and nothing is known to do about it');
   // Nothing to count: say what is happening rather than nothing.
   const empty=await fill(context(),{status:'unavailable',windows:[]},{events:async()=>null});
-  assert.deepEqual([empty.counts,empty.next],[undefined,'No reading yet, trying again']);
+  assert.deepEqual([empty.counts,empty.next,empty.unread],[undefined,'No reading yet, trying again',true]);
   assert.equal((await fill(context(),{status:'needs-auth',windows:[]})).next,'Sign in to see this limit');
 }));
 
 test('a live reading replaces the count at once, and the advice with it',()=>withHome(async({context})=>{
   assert.equal((await fill(context(),{status:'needs-auth',windows:[]})).counts.length,2);
   const live=await fill(context(),read([[five,20],[week,30]]),{next:'Do something'});
-  assert.deepEqual([live.windows.length,live.counts,live.next],[2,undefined,undefined]);
+  assert.deepEqual([live.windows.length,live.counts,live.next,live.unread],[2,undefined,undefined,undefined]);
   // A plan without the 5-hour window gets no count for it.
   const later=await fill(context({},now+H),{status:'unavailable',windows:[],notReported:['five_hour']});
   assert.ok(!(later.counts ?? []).some(row=>row.window==='five_hour'));
@@ -88,11 +88,11 @@ test('Grok and Gemini say only what is true for how they are set up',()=>withHom
   await mkdir(logs,{recursive:true});
   const source=await gemini.read(context({platform:'windows'}));
   assert.equal(source.next,'This limit is read on a Mac only');
-  assert.ok(!source.windows.some(window=>['five_hour','weekly'].includes(window.window)),'no size is published for these');
+  assert.deepEqual([source.windows,source.counts.map(row=>row.window)],[[],['five_hour','weekly']],'no size is published, and there is no daily window');
 }));
 
 const countRow=(window,durationMinutes,count,bucket='claude')=>({bucket,window,durationMinutes,count,checkedAt:iso(now),seen:false});
-const out={status:'needs-auth',provider:'Claude Code',scope:'account',windows:[],counts:[countRow('five_hour',300,37),countRow('seven_day',10080,212)],next:'Sign in to see this limit'};
+const out={status:'needs-auth',provider:'Claude Code',scope:'account',windows:[],unread:true,counts:[countRow('five_hour',300,37),countRow('seven_day',10080,212)],next:'Sign in to see this limit'};
 const snap=(host,fields)=>({host,name:host==='Mac'?'Desk Mac':'Desk PC',snapshot:{collectedAt:iso(now),timezone:'UTC',...fields}});
 const join=(...devices)=>combine(devices,{now,generatedBy:'Mac'});
 const shownOn=(combined,host='Mac')=>glanceView(combined,{now,timeZone:'UTC',settings:{host}});
@@ -105,8 +105,9 @@ test('the panel, the tray, the agent status and the text show the count with no 
   assert.deepEqual(row.windows.map(window=>[window.percent,window.fraction,window.resets,window.asOf]),
     [['37 requests',null,null,'on this computer, limit not read yet'],['212 requests',null,null,'on this computer, limit not read yet']]);
   assert.ok(glance.limits.some(limit=>limit.percent==='37 requests' && limit.fraction===null));
-  assert.ok(glance.limits.some(limit=>limit.percent==='Not read' && limit.asOf==='Sign in to see this limit'));
+  assert.ok(glance.limits.some(limit=>limit.percent==='Not read yet' && limit.asOf==='Sign in to see this limit'));
   assert.equal(glance.icon.fraction,null);
+  assert.deepEqual([glance.headline.used,glance.headline.unread,combined.glance.title],['No limit read yet',true,'No limit read yet']);
   for(const lead of [glance.icon.text,glance.headline,combined.glance.title])assert.doesNotMatch(String(lead),/request|\d+%/);
   assert.ok(!(combined.glance.forecast?.windows ?? []).some(window=>window.engine==='claude'));
   assert.ok(combined.glance.lines.some(line=>line.includes('37 requests on this computer, limit not read yet')));
@@ -153,7 +154,7 @@ test('the first reading says one plain line for each provider, and stops at its 
   const config={...testConfig(dataFolder),providers:{off:{limits:false}}};
   const lines=await firstReading(config,{adapters:stubs,now});
   assert.deepEqual(lines,['Live: read live, 5-hour 20% used','Out: counted, 5-hour 4 requests on this computer, limit not read yet. Sign in to see this limit',
-    'Gone: not set up on this computer','Off: off in the settings','Bad: no reading yet, it is tried again when Observatory runs']);
+    'Gone: not set up on this computer','Off: off in the settings','Bad: No reading yet, trying again']);
   const slow=await firstReading(config,{adapters:[stubs[0],{id:'slow',name:'Slow',read:()=>new Promise(()=>{})}],now,deadlineMs:50});
   assert.deepEqual(slow,[lines[0],'Slow: still reading, it shows once Observatory has run']);
   // A tick that is running already keeps the lock, and no provider is read a second time.
@@ -224,9 +225,9 @@ test('the tick hands the time to the apps, and waits for it itself on Linux only
     assert.ok(waits.every(ms=>ms===RETRY_MS));
   }
 }));
-test('with Claude on and never read, the icon says Unknown and never Off',()=>{
-  const icon=shownOn(join(snap('Mac',{claudeLimits:{...out,status:'unavailable',next:'No reading yet, trying again'}}))).icon;
-  assert.deepEqual([icon.state,icon.fraction,icon.text],['stale',null,'Unknown']);
+test('with Claude on and its reading lost, the icon says Unknown and never Off',()=>{
+  const icon=shownOn(join(snap('Mac',{claudeLimits:{...out,status:'unavailable',unread:false,next:undefined}}))).icon;
+  assert.deepEqual([icon.state,icon.fraction,icon.text],['stale',null,'Unknown'],'read before, so it is not a first run');
 });
 test('both apps run one tick when the retry time has passed, and draw no bar for a count',()=>{
   const read=file=>readFileSync(new URL(`../glance/${file}`,import.meta.url),'utf8');
@@ -237,4 +238,64 @@ test('both apps run one tick when the retry time has passed, and draw no bar for
   assert.match(windows,/RetryAt = Date\(Get\(json, "retryAt"\)\)/);
   assert.match(windows,/retry\.Value <= DateTime\.UtcNow && tickStarted < retry\.Value\) RunTick\(\);/);
   assert.match(windows,/if \(!row\.Counted\) Bar\(/);
+});
+
+// Every string of a value, so no surface can hide the word in a field nobody thought of.
+const words=value=>typeof value==='string'?[value]:value && typeof value==='object'?Object.values(value).flatMap(words):[];
+const says=value=>words(value).filter(text=>/unknown/i.test(text));
+const never=(provider,status,extra)=>({status,provider,scope:'account',windows:[],unread:true,...extra});
+const newUsers={
+  'signed out':{claudeLimits:out,quota:never('Codex','needs-auth',{next:'Sign in to see this limit'})},
+  'waiting for a first read':{claudeLimits:never('Claude Code','unavailable',{next:'No reading yet, trying again'}),quota:never('Codex','unavailable'),
+    grokLimits:never('Grok','unavailable',{next:'Open Grok Bot once to read this limit'}),providerLimits:{gemini:never('Gemini','unavailable',{next:'Set up the agy CLI to read this limit'})}},
+  'with nothing installed':{},
+};
+test('while nothing was ever read, no surface says Unknown about a limit and the panel has no headline bar',()=>{
+  for(const [user,fields] of Object.entries(newUsers)) {
+    const combined=join(snap('Mac',fields)),glance=shownOn(combined);
+    assert.equal(combined.glance.unread,true,user);
+    assert.deepEqual([glance.headline.used,glance.headline.fraction,glance.headline.unread],['No limit read yet',null,true],user);
+    if(user!=='signed out')assert.deepEqual([glance.icon.state,glance.icon.text,glance.icon.tip,glance.icon.readout],['stale','Not read yet','No limit read yet',[]],user);
+    assert.deepEqual(says([glance.headline.text,glance.headline.used,glance.icon,glance.limits,glance.providers,glance.bar,combined.glance.title]),[],user);
+    // The Today lines are about computers and spend, where Unknown keeps its meaning.
+    const lines=combined.glance.lines;
+    assert.deepEqual(says(lines.slice(0,lines.indexOf('Today'))),[],user);
+    const status=agentStatus(combined,now);
+    assert.deepEqual([status.engines.claude.unread,status.engines.codex.unread],[true,true],user);
+    assert.doesNotMatch(describe(status),/unknown/i,user);
+    assert.deepEqual(says([...Object.values(status.engines).map(engine=>engine.forecast.headline),...Object.values(status.engines.claude.windows).map(window=>window.forecast.headline)]),[],user);
+  }
+  // A first run, before anything was combined.
+  const first=glanceView(null,{now,timeZone:'UTC'});
+  assert.deepEqual([first.icon.text,first.icon.tip,first.headline.used],['Not read yet','No limit read yet','No limit read yet']);
+});
+test('a limit that was read before and then lost is not called unread, on this computer or another',()=>{
+  const old={status:'stale',provider:'Claude Code',scope:'account',checkedAt:iso(now-2*H),windows:[{bucket:'claude',window:'seven_day',durationMinutes:10080,remainingPercent:40,resetsAt:iso(now+50*H),checkedAt:iso(now-2*H),source:'live'}]};
+  const dated=join(snap('Mac',{claudeLimits:old}));
+  assert.equal(dated.glance.unread,undefined);
+  assert.match(shownOn(dated).headline.used,/^60% of the week used, as of /);
+  const lost={status:'unavailable',provider:'Claude Code',scope:'account',windows:[]};
+  // A computer that could not be read may have a reading, so nothing is claimed for it.
+  const away=combine([{host:'Mac',snapshot:snap('Mac',{claudeLimits:never('Claude Code','unavailable')})},{host:'Windows',error:'offline'}],{now});
+  for(const combined of [away,join(snap('Mac',{claudeLimits:lost})),join(snap('Mac',{claudeLimits:never('Claude Code','unavailable')}),snap('Windows',{claudeLimits:lost})),
+    join(snap('Mac',{claudeLimits:never('Claude Code','unavailable'),limitHistory:[{host:'Mac',status:'ok',checkedAt:iso(now),points:[{p:'claude',w:'seven_day',o:'Mac',t:iso(now-30*H),r:40,x:iso(now-H),d:10080}]}]}))]) {
+    assert.equal(combined.view.claudeLimits.unread,undefined);
+    assert.equal(shownOn(combined).headline.used,'Used: Unknown');
+  }
+});
+test('an adapter that fails is not read yet until its first reading, and Unknown after it',()=>withHome(async({context})=>{
+  const broken={id:'acme',name:'Acme',read:async()=>{throw Error('no');}};
+  const read1=(await readOtherProviders(context(),[broken])).acme;
+  assert.deepEqual([read1.status,read1.unread,read1.next],['unavailable',true,'No reading yet, trying again']);
+  const hurt=new Proxy(context(),{get:(own,key)=>{if(key==='home')throw Error('no');return own[key];}});
+  assert.deepEqual(await readProvider('claude',hurt),{provider:'Claude',scope:'account',status:'unavailable',windows:[],unread:true,next:'No reading yet, trying again'});
+  await fill(context(),read([[five,20]]));
+  assert.equal((await readOtherProviders(context(),[broken])).acme.unread,undefined);
+}));
+test('both apps leave out the headline bar and have words of their own before the first glance',()=>{
+  const read=file=>readFileSync(new URL(`../glance/${file}`,import.meta.url),'utf8');
+  const mac=read('mac/Glance.swift'),windows=read('windows/Glance.cs');
+  assert.match(mac,/if !state\.unread \|\| state\.fraction != nil \{ bar\(/);
+  assert.match(windows,/if \(!s\.Unread \|\| s\.Fraction\.HasValue\)\s*\{\s*var headBar/);
+  for(const source of [mac,windows]) {assert.match(source,/"Not read yet"/);assert.match(source,/"No limit read yet"/);}
 });

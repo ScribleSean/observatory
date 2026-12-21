@@ -369,7 +369,7 @@ export const STRINGS = {
     "several": "on {count} computers",
     "unread": "{where}, limit not read yet",
     "seen": "{where}, no current limit reading",
-    "notRead": "Not read",
+    "notRead": "Not read yet",
     "signIn": "Sign in to see this limit",
     "trying": "No reading yet, trying again",
     "icon": "No limit read yet"

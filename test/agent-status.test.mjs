@@ -110,7 +110,7 @@ test('JSON shape is stable and carries no personal data', () => {
   assert.equal(status.generatedAt, iso(now));
   assert.deepEqual(Object.keys(status.engines), ['claude', 'codex']);
   for (const engine of ['claude', 'codex']) {
-    assert.deepEqual(Object.keys(status.engines[engine]), ['status', 'headroom', 'effectiveHeadroom', 'pace', 'windows', 'forecast', 'next']);
+    assert.deepEqual(Object.keys(status.engines[engine]), ['status', 'headroom', 'effectiveHeadroom', 'pace', 'windows', 'forecast', 'unread', 'next']);
     assert.deepEqual(Object.keys(status.engines[engine].forecast), ['status', 'phrase', 'sentence', 'runsOutAt', 'earliestAt', 'latestAt', 'leftAtReset', 'resetsLabel', 'stale', 'asOfLabel', 'headline', 'window']);
     assert.deepEqual(Object.keys(status.engines[engine].windows), ['five_hour', 'weekly']);
     for (const item of Object.values(status.engines[engine].windows)) {

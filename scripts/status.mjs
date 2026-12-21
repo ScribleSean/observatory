@@ -80,7 +80,7 @@ export function describe(status, byAge = 0) {
       if (item.percentLeft === null && item.lastReading) return `${windowNames[windowId]} ${Math.round(100 - item.lastReading.percentLeft)}% used, ${item.lastReading.asOfLabel}`;
       if (item.percentLeft === null && item.estimate) return `${windowNames[windowId]} about ${Math.round(100 - item.estimate.percentLeft)}% used, estimated`;
       if (item.percentLeft === null && item.count) return `${windowNames[windowId]} ${item.count.label}`;
-      if (item.percentLeft === null) return `${windowNames[windowId]} ${engine.status === 'ok' ? 'none' : 'Unknown'}`;
+      if (item.percentLeft === null) return `${windowNames[windowId]} ${engine.status === 'ok' ? 'none' : engine.unread ? 'not read yet' : 'Unknown'}`;
       // The stored reset label, as the Week page and the tray show it. Unknown when none is stored or the reset has passed.
       const reset = item.forecast.resetsLabel ? item.forecast.resetsLabel : 'reset Unknown';
       const burn = item.burnPerHour === null ? '' : `, ${item.burnPerHour}%/h`;

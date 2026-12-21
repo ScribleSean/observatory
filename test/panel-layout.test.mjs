@@ -102,7 +102,7 @@ const GLANCES = {
       { engine: 'gemini', name: 'Gemini', note: 'as of Sun 10:21 PM', binding: null, windows: [] }] },
   // A new user: counts of use, and what to do about a limit that was never read.
   'nothing was read yet': { ...base, running: null, flag: null,
-    headline: { engine: null, text: 'Claude is signed out.', tone: 'unknown', used: 'Used: Unknown', resets: null, fraction: null },
+    headline: { engine: null, text: 'Claude is signed out.', tone: 'unknown', used: 'No limit read yet', resets: null, fraction: null, unread: true },
     limits: [limit('claude', 'Claude weekly', '1212 requests', null, null, { asOf: 'on this computer, no current limit reading' }), limit('grok', 'Grok', 'Not read', null, null, { asOf: 'Open Grok Bot once to read this limit' })],
     providers: [
       { engine: 'claude', name: 'Claude', note: 'Install Claude Code to read this limit', binding: null, windows: [
@@ -158,6 +158,8 @@ test('no part of the panel is drawn over another or outside it, at any text size
           ...providers.flatMap(provider => [`provider.${provider.engine}.name`, ...(provider.note ? [`provider.${provider.engine}.note`] : []),
             ...provider.windows.flatMap((_, index) => ['name', 'bar', 'value'].map(part => `window.${provider.engine}.${index}.${part}`))]),
           ...(mac ? (glance.icon.readout ?? []).flatMap((_, index) => ['label', 'value', 'bar'].map(part => `readout.${index}.${part}`)) : [])];
+        // The headline has a bar unless no limit was ever read. The Mac panel leads with the readout in its place.
+        if (!(mac && glance.icon.readout?.length) && Boolean(frames['head.bar']) === (glance.headline.unread === true)) problems.push(`${at}: the headline bar is ${frames['head.bar'] ? 'drawn' : 'missing'}`);
         for (const part of needed) if (!frames[part]) problems.push(`${at}: ${part} was not laid out`);
         if (mac && !providers.length) glance.limits.forEach((row, index) => { if (folded(glance, row) && frames[`limit.${index}.name`]) problems.push(`${at}: limit.${index} is in the readout and in the list`); });
         for (const [part, box] of Object.entries(frames)) {

@@ -134,7 +134,7 @@ export async function fillWindows(ctx,{id,name},source,{expect,onlySeen=false,ne
   }
   const windows=[...kept.map(window=>({...window,source:'live'})),...made].sort((a,b)=>a.durationMinutes-b.durationMinutes);
   const advice=!unread || !wanted.length?null:signedOut?strings.counts.signIn:next ?? (windows.length || counts.length?null:strings.counts.trying);
-  source={...source,windows,...(counts.length?{counts}:{}),...(advice?{next:advice}:{})};
+  source={...source,windows,...(unread?{unread:true}:{}),...(counts.length?{counts}:{}),...(advice?{next:advice}:{})};
   if(!windows.length)return source;
   // The source is as new as its newest window, which is now for an estimate with nothing live beside it.
   const newest=Math.max(...(kept.length?kept:made).map(window=>ms(window.checkedAt)));

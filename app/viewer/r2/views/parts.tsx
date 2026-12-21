@@ -5,6 +5,8 @@ import type { Num, Part } from '../../../../lib/view-r2.mjs';
 import { chartBuckets, type Bucket } from '../../../../lib/scope.mjs';
 
 export const UNKNOWN = 'Unknown';
+/** A limit that was never read. Unknown is for one that was, or that should be there. */
+export const NOT_READ = 'Not read yet';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -122,7 +124,7 @@ export function Strip({ cells, foot, four = false }: { cells: Cell[]; foot?: Rea
     <Block span={12} label="Headline numbers" foot={foot}>
       <div className={`strip${four ? ' n4' : ''}`} style={{ '--n': cells.length - 1 } as CSSProperties}>
         {cells.map((cell, index) => {
-          const unknown = cell.unknown || cell.value === UNKNOWN;
+          const unknown = cell.unknown || cell.value === UNKNOWN || cell.value === NOT_READ;
           return (
             <div key={cell.label} className={`kpi${index === 0 ? ' lead' : ''}`}>
               <span className="l">{cell.mark && <i className="mark" aria-hidden="true" />}{cell.label}</span>

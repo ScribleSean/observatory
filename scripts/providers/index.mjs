@@ -21,6 +21,7 @@
 //      from the last live reading or measured against the published limit (scripts/plan-limits.mjs).
 //   3. Counted, also by fillWindows, when nothing measures the requests: `counts` holds {bucket, window, durationMinutes,
 //      count, checkedAt, seen} for the window's length. A count is never a percent and is not one of the `windows`.
+// `unread` is true, also from fillWindows, while no limit of the provider was ever read live on this computer.
 // `next` is a short phrase that says what the user can do so a limit that was never read can be. fillWindows says to sign
 // in when the status is needs-auth, and an adapter passes it any other advice that is true for its tool.
 // A provider shows the windows it really has. A window its provider does not have is left out, never estimated.
@@ -29,6 +30,8 @@
 import {readdir} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import {fileURLToPath} from 'node:url';
+import {neverRead} from '../provider-estimate.mjs';
+import strings from '../../lib/strings.json' with {type:'json'};
 
 export const PROVIDER_ID=/^[a-z][a-z0-9-]{0,31}$/;
 const folder=new URL('./',import.meta.url);
@@ -46,14 +49,16 @@ export async function loadAdapters(from=folder) {
 
 export const providerContext=(config,{now=Date.now(),timeZone='UTC',home=homedir(),environment=process.env}={})=>({config,now,timeZone,home,environment});
 
-const failed=adapter=>({provider:adapter.name,scope:'account',status:'unavailable',windows:[]});
+const blank=adapter=>({provider:adapter.name,scope:'account',status:'unavailable',windows:[]});
+// A provider that was never read stays "not read yet" when its adapter fails, and is tried again.
+const failed=async(adapter,{config})=>({...blank(adapter),...(await neverRead(config.dataFolder,adapter.id)?{unread:true,next:strings.counts.trying}:{})});
 
 /** Every adapter with what it read, or status off when the settings turn it off. One that fails stops no other. */
 export async function readEveryProvider(context,{adapters=null,done=()=>{}}={}) {
   await Promise.all((adapters ?? await loadAdapters()).map(async adapter=>{
     const {config}=context,on=adapter.setting?config.sources?.[adapter.setting]===true:config.providers?.[adapter.id]?.limits!==false;
     let source;
-    try {source=on?await adapter.read(context):{status:'off',windows:[]};} catch {source=failed(adapter);}
+    try {source=on?await adapter.read(context):{status:'off',windows:[]};} catch {source=await failed(adapter,context);}
     done(adapter,source);
   }));
 }
@@ -61,15 +66,20 @@ export async function readEveryProvider(context,{adapters=null,done=()=>{}}={}) 
 /** Reads one adapter by id. */
 export async function readProvider(id,context) {
   const adapter=(await loadAdapters()).find(entry=>entry.id===id);
-  return adapter.read(context);
+  try {return await adapter.read(context);}
+  catch(error) {
+    const source=await failed(adapter,context);
+    if(source.unread)return source;
+    throw error;
+  }
 }
 
 /** Every provider with no `sources` key of its own, by id. One that fails is unavailable and stops no other. */
 export async function readOtherProviders(context,adapters=null) {
   const others=(adapters ?? await loadAdapters()).filter(adapter=>!adapter.setting);
   return Object.fromEntries(await Promise.all(others.map(async adapter=>{
-    if(context.config.providers?.[adapter.id]?.limits===false)return [adapter.id,{...failed(adapter),status:'off'}];
+    if(context.config.providers?.[adapter.id]?.limits===false)return [adapter.id,{...blank(adapter),status:'off'}];
     try {return [adapter.id,{provider:adapter.name,scope:'account',...await adapter.read(context)}];}
-    catch {return [adapter.id,failed(adapter)];}
+    catch {return [adapter.id,await failed(adapter,context)];}
   })));
 }

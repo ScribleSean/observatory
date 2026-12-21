@@ -88,6 +88,9 @@ namespace Observatory
         // one, or the combined.json fallback) nothing is known: the stale shape and Unknown, never Off.
         public string IconState = "stale", IconText = "Unknown", IconTip = "Unknown", StaleText, StaleTip;
         public double? IconFraction, StaleFraction;
+        // No limit was ever read: the head line says so and has no bar.
+        public bool Unread;
+        public const string NotRead = "Not read yet", NoLimit = "No limit read yet";
         // Claude Code reads signed out (glance.json "signIn", lib/glance-view.mjs). On this computer the panel offers its
         // button, which runs scripts/claude-sign-in.mjs. SignInMessage is that script's line from sign-in.json while it
         // runs, or how a recent one failed.
@@ -121,7 +124,7 @@ namespace Observatory
         // The icon to draw now: as stored, or its stored stale form once glance.json is older than a snapshot may be.
         public string ShownIcon { get { return Old && StaleText != null ? "stale" : IconState; } }
         public double? ShownFraction { get { return Old && StaleText != null ? StaleFraction : IconFraction; } }
-        public string ShownTip { get { return Old && StaleText != null ? StaleTip : IconTip; } }
+        public string ShownTip { get { return Notice != null && Notice.StartsWith("Collecting", StringComparison.Ordinal) && IconTip == "Unknown" ? NoLimit : Old && StaleText != null ? StaleTip : IconTip; } }
 
         public static DateTime? Date(object value)
         {
@@ -192,6 +195,8 @@ namespace Observatory
             state.Used = Get(head, "used") as string;
             state.Resets = Get(head, "resets") as string;
             state.Fraction = Share(Get(head, "fraction"));
+            object unread = Get(head, "unread");
+            state.Unread = unread is bool && (bool)unread;
             foreach (var row in Rows(Get(json, "limits")))
             {
                 state.Limits.Add(new LimitRow
@@ -273,6 +278,8 @@ namespace Observatory
             var state = new PanelState { Now = now, Updated = Date(Get(json, "generatedAt")) };
             var glance = Get(json, "glance") as Dictionary<string, object>;
             if (glance == null) { state.Notice = "Collecting the first reading…"; return state; }
+            object never = Get(glance, "unread");
+            if (never is bool && (bool)never && Get(glance, "title") as string == NoLimit) { state.Unread = true; state.Used = state.IconTip = NoLimit; state.IconText = NotRead; }
             var engines = new List<EngineRow>();
             var forecast = Get(glance, "forecast") as Dictionary<string, object>;
             if (forecast != null)
@@ -321,13 +328,13 @@ namespace Observatory
                     continue;
                 }
                 string name = engines.Where(engine => engine.Id == provider).Select(engine => engine.Name).FirstOrDefault() ?? Get(row, "name") as string ?? "Unknown";
-                object spent = Get(row, "spent"), low = Get(row, "low");
+                object spent = Get(row, "spent"), low = Get(row, "low"), rowUnread = Get(row, "unread");
                 state.Limits.Add(new LimitRow
                 {
                     Engine = provider,
                     Name = name + " " + window,
                     Fraction = used.HasValue ? used.Value / 100 : (double?)null,
-                    Percent = used.HasValue ? Whole(used.Value) + "%" : "Unknown",
+                    Percent = used.HasValue ? Whole(used.Value) + "%" : rowUnread is bool && (bool)rowUnread ? NotRead : "Unknown",
                     Tone = !used.HasValue ? "muted" : spent is bool && (bool)spent ? "out" : low is bool && (bool)low ? "low" : "normal",
                 });
             }
@@ -615,8 +622,14 @@ namespace Observatory
                     }
                     var engine = new EngineRow { Id = s.HeadEngine ?? "", Status = s.HeadTone };
                     Color tone = s.Old ? p.Muted : engine.Status == "out" ? p.Error : engine.Status == "runs-out" ? p.Warning : p.Provider(engine.Id);
-                    if (draw) Bar(g, p, new RectangleF(left, y, right - left, 6), s.Fraction, tone);
-                    y += 6 + 14;
+                    if (!s.Unread || s.Fraction.HasValue)
+                    {
+                        var headBar = new RectangleF(left, y, right - left, 6);
+                        if (draw) Bar(g, p, headBar, s.Fraction, tone);
+                        Place("head.bar", headBar);
+                        y += 6;
+                    }
+                    y += 14;
                     y = SignIn(g, s, p, draw, hits, body, small, wrap, left, right, y);
 
                     // Every other limit window, any engine. The value and reset columns are as wide as their longest text, so they

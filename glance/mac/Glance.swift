@@ -120,6 +120,10 @@ struct PanelState: Equatable {
   var fraction: Double?
   var barText: String?
   var ring: Double?
+  // No limit was ever read: the head line says so and has no bar.
+  var unread = false
+  static let notRead = "Not read yet"
+  static let noLimit = "No limit read yet"
   var limits: [LimitRow] = []
   // Empty with an older glance.json: the panel then lists the limits as before.
   var providers: [ProviderRow] = []
@@ -170,6 +174,7 @@ struct PanelState: Equatable {
 
   // The icon to draw now: as stored, or its stored stale form once glance.json is older than a snapshot may be.
   var shownIcon: (state: Mark.State, fraction: Double?, text: String, tip: String) {
+    if notice == .collecting && iconText == "Unknown" { return (.stale, nil, Self.notRead, Self.noLimit) }
     if old, let stale = iconStale { return (.stale, stale.fraction, stale.text, stale.tip) }
     return (icon, iconFraction, iconText, iconTip)
   }
@@ -239,6 +244,7 @@ struct PanelState: Equatable {
     state.used = head["used"] as? String
     state.resets = head["resets"] as? String
     state.fraction = share(head["fraction"])
+    state.unread = head["unread"] as? Bool == true
     state.limits = (json["limits"] as? [[String: Any]] ?? []).enumerated().map { index, row in
       LimitRow(id: "\(index)", engine: row["engine"] as? String ?? "", name: row["name"] as? String ?? "Unknown",
                fraction: share(row["fraction"]), percent: row["percent"] as? String ?? "Unknown",
@@ -306,6 +312,13 @@ struct PanelState: Equatable {
     var state = PanelState(now: now)
     state.updated = date(json["generatedAt"])
     guard let glance = json["glance"] as? [String: Any] else { state.notice = .collecting; return state }
+    // Never read. An estimate still has a number, and then the title carries it.
+    if glance["unread"] as? Bool == true && glance["title"] as? String == Self.noLimit {
+      state.unread = true
+      state.used = Self.noLimit
+      state.iconText = Self.notRead
+      state.iconTip = Self.noLimit
+    }
     var engines: [EngineRow] = []
     if let forecast = glance["forecast"] as? [String: Any] {
       state.sentence = forecast["sentence"] as? String
@@ -339,7 +352,7 @@ struct PanelState: Equatable {
         continue
       }
       state.limits.append(LimitRow(id: "\(index)", engine: provider, name: (names[provider] ?? row["name"] as? String ?? "Unknown") + " " + window,
-                                   fraction: used.map { $0 / 100 }, percent: used.map { "\(Int($0))%" } ?? "Unknown", resets: nil,
+                                   fraction: used.map { $0 / 100 }, percent: used.map { "\(Int($0))%" } ?? (row["unread"] as? Bool == true ? Self.notRead : "Unknown"), resets: nil,
                                    tone: used == nil ? "muted" : row["spent"] as? Bool == true ? "out" : row["low"] as? Bool == true ? "low" : "normal"))
     }
     return state
@@ -495,7 +508,7 @@ struct PanelView: View {
       VStack(alignment: .leading, spacing: 5) {
         Text(state.headline ?? "Unknown").font(font(14.5, .semibold)).fixedSize(horizontal: false, vertical: true).measured("headline")
         headLine(state).font(font(12)).foregroundStyle(palette.muted)
-        bar(state.fraction, tone(state, palette), palette, height: 6).padding(.top, 3)
+        if !state.unread || state.fraction != nil { bar(state.fraction, tone(state, palette), palette, height: 6).padding(.top, 3).measured("head.bar") }
       }
       .accessibilityElement(children: .combine)
     } else {

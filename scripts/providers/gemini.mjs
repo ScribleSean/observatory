@@ -15,8 +15,6 @@ import {requestTimes} from '../provider-events.mjs';
 
 const WINDOWS={'5h':['five_hour',300],daily:['daily',1440],weekly:['weekly',10080],monthly:['monthly',43200]};
 const EXPECT=[{bucket:'gemini',window:'five_hour',durationMinutes:300},{bucket:'gemini',window:'weekly',durationMinutes:10080}];
-// With no live reading ever, the only published number is a daily one. Its own two windows are counted beside it.
-const EXPECT_UNREAD=[EXPECT[0],{bucket:'gemini',window:'daily',durationMinutes:1440},EXPECT[1]];
 const TIMEOUT_MS=25000;
 // The usual log goes nowhere, so a reading every few minutes does not fill the tool's log folder.
 export const USAGE_ARGUMENTS=Object.freeze(['--log-file',devNull,'usage','--output-format','json']);
@@ -81,5 +79,5 @@ export const adapter={id:'gemini',name:'Gemini',
     const read=live || Object.keys(await loadReadings(config.dataFolder,'gemini')).length>0;
     if(!read && await events(now).catch(()=>null)===null)return {status:'not-connected',windows:[]};
     const next=config.platform!=='mac'?'This limit is read on a Mac only':command?'Run agy once to check its sign-in':'Set up the agy CLI to read this limit';
-    return fillWindows(ctx,adapter,live ?? {status:'unavailable',windows:[]},{expect:read?EXPECT:EXPECT_UNREAD,onlySeen:true,events,next});
+    return fillWindows(ctx,adapter,live ?? {status:'unavailable',windows:[]},{expect:EXPECT,onlySeen:true,events,next});
   }};

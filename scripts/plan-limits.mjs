@@ -11,9 +11,9 @@ export const PLAN_LIMITS=Object.freeze({
     plans:{plus:{300:15},business:{300:15}}},
   // One weekly pool, shown by the provider only as a percent. No shorter window is documented.
   grok:{checked:'2026-12-21',source:'https://docs.grok.com/grok/faq',defaultPlan:null,plans:{}},
-  // The Antigravity windows (5-hour and weekly) have no published size. These are the Gemini CLI's requests per day.
-  gemini:{checked:'2026-12-21',source:'https://geminicli.com/docs/resources/quota-and-pricing/',defaultPlan:'pro',
-    plans:{free:{1440:1000},pro:{1440:1500},ultra:{1440:2000}}},
+  // Gemini is read through Antigravity, whose 5-hour and weekly windows have no published size. The Gemini CLI publishes
+  // requests per day, but it is another product and Antigravity has no daily window, so that number is not used here.
+  gemini:{checked:'2026-12-21',source:'https://geminicli.com/docs/resources/quota-and-pricing/',defaultPlan:null,plans:{}},
 });
 
 /** The published limit for one window, with the plan it is for and whether that plan was assumed. Null when none. */
