@@ -8,7 +8,7 @@ import {withFolder,testConfig} from './helpers.mjs';
 import {combine} from '../lib/combine.mjs';
 import {glanceView} from '../lib/glance-view.mjs';
 import {agentStatus} from '../lib/agent-status.mjs';
-import {buildLimits} from '../lib/view-r2.mjs';
+import {buildLimits,menuHeadline} from '../lib/view-r2.mjs';
 import {describe} from '../scripts/status.mjs';
 import {providerContext,readOtherProviders,readProvider} from '../scripts/providers/index.mjs';
 import {fillWindows} from '../scripts/provider-estimate.mjs';
@@ -357,6 +357,17 @@ test('the advice is from the computer closest to a reading, in either order',()=
     const source=join(...devices).view.claudeLimits;
     assert.deepEqual([source.observedOn,source.next],['Mac','Install Claude Code to read this limit']);
   }
+  // The closest computer has a count and nothing to advise. Advice for one further from a reading does not stand in,
+  // whether that one is up, has an old snapshot or is switched off.
+  const counted=never('Claude Code','unavailable',{counts:[countRow('five_hour',300,3)]}),mac=snap('Mac',{claudeLimits:counted});
+  const stale=snap('Windows',{claudeLimits:trying()});stale.snapshot.collectedAt=iso(now-3*H);
+  for(const [name,second] of [['up',snap('Windows',{claudeLimits:missing})],['stale',stale],['off',{...snap('Windows',{claudeLimits:trying()}),off:true}]])for(const devices of both(mac,second)) {
+    const source=join(...devices).view.claudeLimits;
+    assert.deepEqual([source.observedOn,source.unread,source.next],['Mac',true,undefined],name);
+  }
+  // No computer has the tool at all.
+  const gone=join(snap('Mac',{claudeLimits:{status:'not-connected',windows:[]}}),snap('Windows',{claudeLimits:{status:'not-connected',windows:[]}})).view.claudeLimits;
+  assert.deepEqual([gone.status,gone.unread,gone.next],['not-connected',true,undefined]);
 });
 test('a limit turned off in the settings gives no advice, and with every limit off nothing waits for a reading',()=>{
   const codex=never('Codex','unavailable',{next:'Install Codex to read this limit'});
@@ -366,6 +377,7 @@ test('a limit turned off in the settings gives no advice, and with every limit o
   assert.deepEqual([engine.next,engine.off],[null,true]);
   for(const options of [{sources:{claudeLimits:false,codexLimits:false,grokLimits:false}},{engines:{claude:'off',codex:'off',grok:'off'}}]) {
     const combined=combine([snap('Mac',{claudeLimits:trying(),quota:codex,providerLimits:{gemini:{status:'off',provider:'Gemini',windows:[]}}})],{now,generatedBy:'Mac',...options}),glance=shownOn(combined);
+    if(options.sources)assert.deepEqual([glance.headline.text,menuHeadline(combined,now)],['Off','Off']);
     assert.deepEqual([combined.glance.title,combined.glance.unread,glance.headline.used,glance.headline.unread,glance.icon.state,glance.icon.text],['Off',undefined,'Off',true,'off','Off']);
     assert.deepEqual(words([glance.headline,glance.icon,glance.providers,glance.limits,combined.glance.title]).filter(text=>/not read yet|no limit read|unknown|trying/i.test(text)).filter(text=>text!==glance.headline.tone),[]);
   }
