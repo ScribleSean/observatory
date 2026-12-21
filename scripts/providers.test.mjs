@@ -5,7 +5,7 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {withFolder} from '../test/helpers.mjs';
 import {loadAdapters,readOtherProviders,providerContext} from './providers/index.mjs';
-import {parseUsage,adapter as gemini} from './providers/gemini.mjs';
+import {parseUsage,usageCommand,adapter as gemini} from './providers/gemini.mjs';
 import {recordedLimits,adapter as codex} from './providers/codex.mjs';
 import {adapter as grok} from './providers/grok.mjs';
 import {estimateWindow,fillWindows} from './provider-estimate.mjs';
@@ -17,6 +17,8 @@ import {combine} from '../lib/combine.mjs';
 import {glanceView} from '../lib/glance-view.mjs';
 import {agentStatus} from '../lib/agent-status.mjs';
 import {parseConfig} from '../lib/config.mjs';
+import {toolEnvironment} from '../lib/tool-env.mjs';
+import {readAccountSnapshot} from './read-quota.mjs';
 
 const now=Date.parse('2026-11-17T21:40:00Z'),H=3600000,iso=at=>new Date(at).toISOString();
 const five={bucket:'x',window:'five_hour',durationMinutes:300},week={bucket:'x',window:'weekly',durationMinutes:10080};
@@ -74,11 +76,11 @@ test('Gemini is not connected without its tool, live with it, and estimated from
   const line=(at,type='PLANNER_RESPONSE')=>JSON.stringify({type,created_at:iso(at),content:'private words'})+'\n';
   await writeFile(path.join(logs,'transcript.jsonl'),line(now-2*H)+line(now-H)+line(now-H,'USER_INPUT'));
   // Never read live: the published daily limit, for the plan the settings name or an assumed one.
-  const failing={run:async()=>({output:null,ending:'failed'})},config={providers:{gemini:{path:command}}};
+  const failing={run:async()=>({output:null,ending:'failed'})},config={platform:'mac',providers:{gemini:{path:command}}};
   const daily=await gemini.read(context(config),failing);
   assert.deepEqual(daily.windows.map(window=>[window.window,window.source,window.remainingPercent]),[['daily','estimated',99.9]]);
   assert.match(daily.windows[0].basis,/2 requests .* published pro limit of 1500, plan assumed/);
-  const live=await gemini.read(context(config),{run:async(file,args)=>{assert.equal(file,command);assert.ok(args.includes('usage'));return {output:LIVE,ending:'read'};}});
+  const live=await gemini.read(context(config),{run:async(file,args)=>{assert.equal(file,'/usr/bin/sandbox-exec');assert.ok(args.includes(command) && args.includes('usage'));return {output:LIVE,ending:'read'};}});
   assert.deepEqual(live.windows.map(window=>[window.window,window.source]),[['five_hour','live'],['weekly','live']]);
   // Three hours later the command fails: the 5-hour window reset an hour ago and one request came after it.
   const later=now+3*H;
@@ -179,3 +181,32 @@ test('provider settings are checked',()=>{
   for(const providers of [[],{Gemini:{}},{gemini:{token:'x'}},{gemini:{limits:'no'}},{gemini:{path:'agy'}},{gemini:{plan:'../x'}}])
     assert.throws(()=>parseConfig({providers},options));
 });
+
+test('a tool gets a short fixed environment and nothing secret from the shell',async()=>{
+  const secret={EXAMPLE_API_KEY:'secret-value',GITHUB_TOKEN:'secret-value',AWS_SECRET_ACCESS_KEY:'secret-value',HTTPS_PROXY:'http://user:secret-value@proxy.test'};
+  const posix={HOME:'/home/test',PATH:'/usr/bin',LANG:'en_US.UTF-8',SSL_CERT_FILE:'/not/there.pem',...secret};
+  assert.deepEqual(toolEnvironment(null,{source:posix,platform:'linux'}),{HOME:'/home/test',PATH:'/usr/bin',LANG:'en_US.UTF-8'});
+  assert.deepEqual(toolEnvironment(null,{source:{USERPROFILE:'C:/test',Path:'C:/bin',CODEX_HOME:'C:/codex',...secret},platform:'win32',also:['CODEX_HOME']}),
+    {USERPROFILE:'C:/test',Path:'C:/bin',CODEX_HOME:'C:/codex'});
+  const start=usageCommand('/opt/agy',null,posix);
+  assert.equal(JSON.stringify(start).includes('secret-value'),false);
+  // The command only asks for usage, with no prompt, and may not open a browser.
+  assert.deepEqual(start.args.slice(-3),['usage','--output-format','json']);
+  assert.ok(start.args[1].includes('(deny process-exec* (literal "/usr/bin/open")') && start.args[1].includes('(deny lsopen)'));
+  // The Codex client is started the same way.
+  process.env.OBSERVATORY_TEST_TOKEN='secret-value';
+  try {
+    let given=null;
+    await assert.rejects(readAccountSnapshot('/opt/codex','0'.repeat(64),{spawnProcess:(file,args,options)=>{given=options.env;throw Error('stopped');}}));
+    assert.ok(given && !JSON.stringify(given).includes('secret-value'));
+  } finally {delete process.env.OBSERVATORY_TEST_TOKEN;}
+});
+
+test('Gemini runs its command only on a Mac',()=>withHome(async({home,context})=>{
+  const cli=path.join(home,'.gemini','antigravity-cli'),command=path.join(home,'agy-test');
+  await mkdir(path.join(cli,'cache'),{recursive:true});
+  await writeFile(path.join(cli,'cache','onboarding.json'),'{}');
+  await writeFile(command,'',{mode:0o755});
+  for(const other of ['windows','linux'])
+    assert.equal((await gemini.read(context({platform:other,providers:{gemini:{path:command}}}),{run:async()=>{throw Error('started');}})).status,'not-connected');
+}));

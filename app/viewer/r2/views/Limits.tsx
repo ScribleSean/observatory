@@ -252,7 +252,8 @@ export function weeklyReadings(view: object, now: number): Reading[] {
 export function Limits({ snapshot, scope, now }: { snapshot: { view: Record<string, unknown> & { timezone?: string }; devices?: { host: string; state?: string }[] }; scope: Scope; now: number }) {
   const vm = buildLimits(snapshot, scope, { now });
   const timeZone = (vm.frame as Frame).timeZone;
-  const grok = vm.engines.some(engine => engine.engine === 'grok') ? resolveBlock('GrokRequests', { scope: { range: { unit: 'month' } } }, snapshot, scope, { now }) as GrokRequestsVM | null : null;
+  // An account limit shows whatever the scope, so a week with no Grok requests yet still has its Grok limit.
+  const grok = vm.engines.some(engine => engine.engine === 'grok') ? resolveBlock('GrokRequests', { scope: { range: { unit: 'month' } } }, snapshot, { ...scope, sources: ['grok'] }, { now }) as GrokRequestsVM | null : null;
   const weekly = weeklyOf(vm.engines.find(engine => engine.engine === 'claude'));
   return <LimitsBody vm={vm} grok={grok} readings={weeklyReadings(snapshot.view, now)} byDevice={devicePoints(snapshot.view as never, weekly, now, timeZone, (snapshot.devices ?? []).filter(device => device.state === 'off').map(device => device.host))} now={now} timeZone={timeZone} />;
 }

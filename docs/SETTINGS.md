@@ -53,7 +53,7 @@ Set `"grokLimits": true` under `sources` and point `grok` at local files. Both p
 
 ## Gemini and other providers
 
-Gemini's 5-hour and weekly limits come from the installed Antigravity CLI (`agy usage`), which uses its own sign-in. It is read when that tool is installed and set up. `providers` holds the settings of each provider, by id. All are optional:
+Gemini's 5-hour and weekly limits come from the installed Antigravity CLI (`agy usage`), which uses its own sign-in. It is read on a Mac where that tool is installed and set up. On Windows and Linux the limits are estimated from the tool's transcripts. `providers` holds the settings of each provider, by id. All are optional:
 
 ```json
 "providers": { "gemini": { "limits": false, "plan": "pro", "path": "/absolute/path/to/agy" } }
@@ -61,7 +61,7 @@ Gemini's 5-hour and weekly limits come from the installed Antigravity CLI (`agy 
 
 - `limits`: `false` turns the provider off. Claude, Codex and Grok use their `sources` keys instead.
 - `plan`: the plan to measure an estimate against when the provider does not say which one you have.
-- `path`: the Antigravity CLI, when Observatory does not find it.
+- `path`: the Antigravity CLI on a Mac, when Observatory does not find it.
 
 ## Estimates
 

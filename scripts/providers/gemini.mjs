@@ -1,10 +1,13 @@
-// Gemini, live from the Antigravity CLI's own `agy usage` command, which uses that tool's sign-in. Without it, requests
-// in the Antigravity transcripts are counted.
+// Gemini, live from the Antigravity CLI's own `agy usage` command, which uses that tool's sign-in. It sends no prompt
+// and only prints the limits. Signed out, it prints an error and exits, and requests in the Antigravity transcripts are
+// counted instead. It runs on a Mac only, in a sandbox that denies opening a browser or another app, so a read can
+// never turn into a sign-in. Elsewhere that has not been checked, so only the transcripts are used.
 import {access,stat} from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {devNull} from 'node:os';
 import path from 'node:path';
 import {isProtectedFolder} from '../../lib/protected-folders.mjs';
+import {toolEnvironment} from '../../lib/tool-env.mjs';
 import {privateFolder} from '../../lib/private-folder.mjs';
 import {runBounded} from '../claude-usage-command.mjs';
 import {fillWindows,loadReadings} from '../provider-estimate.mjs';
@@ -17,6 +20,13 @@ const EXPECT_UNREAD=[{bucket:'gemini',window:'daily',durationMinutes:1440}];
 const TIMEOUT_MS=25000;
 // The usual log goes nowhere, so a reading every few minutes does not fill the tool's log folder.
 export const USAGE_ARGUMENTS=Object.freeze(['--log-file',devNull,'usage','--output-format','json']);
+
+const NO_BROWSER='(version 1)(allow default)(deny process-exec* (literal "/usr/bin/open") (literal "/usr/bin/osascript"))(deny lsopen)';
+
+/** How the usage command is started: program, arguments and the whole environment. */
+export function usageCommand(command,config,source) {
+  return {file:'/usr/bin/sandbox-exec',args:['-p',NO_BROWSER,command,...USAGE_ARGUMENTS],environment:toolEnvironment(config,{source})};
+}
 
 /** The Gemini windows of `agy usage --output-format json`. Limits of other companies' models are left out. */
 export function parseUsage(text,now) {
@@ -41,15 +51,12 @@ async function findCommand({config,home,environment}) {
   const configured=config.providers?.gemini?.path;
   let candidates;
   if(configured)candidates=[configured];
-  // On Windows only the tool's own install folders are searched, not PATH.
-  else if(config.platform==='windows')candidates=[path.join(home,'.local','bin','agy.exe'),
-    ...(environment.LOCALAPPDATA?[path.join(environment.LOCALAPPDATA,'agy','bin','agy.exe'),path.join(environment.LOCALAPPDATA,'Programs','agy','agy.exe')]:[])];
   else candidates=[path.join(home,'.local/bin'),'/opt/homebrew/bin','/usr/local/bin',...(environment.PATH ?? '').split(path.delimiter)]
     .filter(folder=>path.isAbsolute(folder) && !isProtectedFolder(folder)).map(folder=>path.join(folder,'agy'));
   for(const file of candidates) {
     try {
       if(!(await stat(file)).isFile())continue;
-      if(config.platform!=='windows')await access(file,constants.X_OK);
+      await access(file,constants.X_OK);
       return file;
     } catch {}
   }
@@ -62,10 +69,11 @@ export const adapter={id:'gemini',name:'Gemini',
     const own=path.join(home,'.gemini'),brains=['antigravity-cli','antigravity'].map(name=>path.join(own,name,'brain'));
     // The command runs only where the tool has already been set up, so it never starts a first sign-in.
     const setUp=await stat(path.join(own,'antigravity-cli','cache','onboarding.json')).then(()=>true,()=>false);
-    const command=setUp?await findCommand(ctx):null;
+    const command=setUp && config.platform==='mac'?await findCommand(ctx):null;
     let live=null;
     if(command) {
-      const {output}=await run(command,USAGE_ARGUMENTS,{cwd:await privateFolder(config.dataFolder,'private-providers'),timeoutMs:TIMEOUT_MS,environment,platform:process.platform});
+      const start=usageCommand(command,config,environment);
+      const {output}=await run(start.file,start.args,{cwd:await privateFolder(config.dataFolder,'private-providers'),timeoutMs:TIMEOUT_MS,environment:start.environment,platform:process.platform});
       live=output===null?null:parseUsage(output,now);
     }
     const events=since=>requestTimes({folders:brains,name:/^[^/]+\/\.system_generated\/logs\/transcript\.jsonl$/,

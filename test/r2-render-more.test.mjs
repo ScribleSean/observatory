@@ -20,7 +20,7 @@ const server = await createServer({ configFile: false, root, server: { middlewar
   css: { postcss: {} } });
 after(() => server.close());
 const load = path => server.ssrLoadModule(path);
-const { LimitsBody, devicePoints } = await load('/app/viewer/r2/views/Limits.tsx');
+const { Limits, LimitsBody, devicePoints } = await load('/app/viewer/r2/views/Limits.tsx');
 const { TokensBody } = await load('/app/viewer/r2/views/Tokens.tsx');
 const { ScreenTimeBody } = await load('/app/viewer/r2/views/ScreenTime.tsx');
 const { DriftBody, setupRows } = await load('/app/viewer/r2/views/Drift.tsx');
@@ -103,6 +103,12 @@ test('Limits reads Unknown, never 0, before the app reports a window', () => {
   assert.ok(markup.includes('requests per day, last 30 days') && markup.includes('36% used'), 'Grok shows requests per day and the share of its weekly limit used');
   assert.ok(markup.includes('<rect class="unk outline"'), 'a day with no count read is drawn hollow');
   assert.ok(!markup.includes('$'), 'Grok requests are never in dollars');
+});
+
+test('Limits keeps the Grok limit in a week with no Grok requests yet', () => {
+  const scope = { devices: ['Mac'], range: { unit: 'week', anchor: '2026-11-18' }, sources: ['claude'] };
+  const markup = html(createElement(Limits, { snapshot: combined, scope, now: NOW }));
+  assert.ok(markup.includes('Grok requests') && !markup.includes('off, or no requests read'));
 });
 
 test('Limits shows the weekly limit once, with the computer it was read on, and splits it by device in points', () => {
