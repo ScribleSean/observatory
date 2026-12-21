@@ -48,7 +48,7 @@ export function LimitMeter({ element }: ComponentRenderProps<MeterProps>) {
   const grok = overview && grokOn && scope.sources.includes('grok') ? resolveBlock('GrokRequests', {}, snapshot, scope, { now }) as GrokRequestsVM | null : null;
   const codexVm = overview && codexOn && scope.sources.includes('codex') ? (resolveBlock('LimitMeter', { engine: 'codex', window: null }, snapshot, scope, { now }) as { engine: LimitsVM['engines'][number] | null }).engine : null;
   // An engine the app reads as off (a free plan with nothing left, unless turned on) is off here too.
-  const codex = codexVm && codexVm.windows.some(each => each.state !== 'off') ? codexVm : null;
+  const codex = codexVm && (codexVm.next || codexVm.windows.some(each => each.state !== 'off')) ? codexVm : null;
   const hidden = overview ? [
     !codex && codexOn && !codexVm && 'Codex has no limit in this view',
     grokOn && (!grok || grok.total.value === 0) && 'Grok has no requests in this range',

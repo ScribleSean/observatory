@@ -16,7 +16,8 @@ import {REPO,CONFIG_FILE,loadConfig,parseConfig,defaultDataFolder} from '../lib/
 import {sshTransport} from './hub-transport.mjs';
 import {importHistory} from './import-history.mjs';
 import {certStoreValue,certificateFile,settingsCertificates} from '../lib/claude-env.mjs';
-import {runDoctor} from './doctor.mjs';
+import {runDoctor as checkSetup} from './doctor.mjs';
+import {firstReading} from './first-reading.mjs';
 
 const execute=promisify(execFile);
 export const LABEL='io.github.observatory.glance';
@@ -374,11 +375,21 @@ async function checkSpokes(config,{dryRun,step,log}) {
 
 const indented=text=>text.trimEnd().split('\n').map(line=>`      ${line}`).join('\n');
 
-async function setupLinux(config,configFile,{dryRun,login,start,step,act,log,hasSystemd,lingerIsOff}) {
+// One reading before the app or the timer starts, so the two never read at once and the first panel has numbers.
+// It can only add lines here: whatever goes wrong, setup carries on.
+async function takeFirstReading(config,{act,log,readFirst}) {
+  await act('take a first reading of each limit',async()=>{
+    try {for(const line of await readFirst(config))log(`    ${line}`);}
+    catch {log('    Not read yet. Observatory reads them when it runs.');}
+  });
+}
+
+async function setupLinux(config,configFile,{dryRun,login,start,step,act,log,hasSystemd,lingerIsOff,readFirst}) {
   const target=paths('linux');
   const node=await stableNode('linux');
   const repo=REPO,settings=path.resolve(configFile);
   await checkSpokes(config,{dryRun,step,log});
+  await takeFirstReading(config,{act,log,readFirst});
   if(!login) {step('left the timer unchanged (--no-login)');return;}
   if(await hasSystemd()) {
     const service=systemdService(node,repo,settings),timer=systemdTimer();
@@ -400,7 +411,8 @@ async function setupLinux(config,configFile,{dryRun,login,start,step,act,log,has
   }
 }
 
-export async function setup({dryRun=false,login=true,start=true,platform=process.platform,log=console.log,hasSystemd=systemdUserAvailable,lingerIsOff=lingerOff}={}) {
+export async function setup({dryRun=false,login=true,start=true,platform=process.platform,log=console.log,hasSystemd=systemdUserAvailable,lingerIsOff=lingerOff,
+  readFirst=firstReading,runDoctor=checkSetup}={}) {
   const step=(text)=>log(`- ${text}`);
   const act=async(text,action)=>{step(dryRun?`would ${text}`:text);if(!dryRun)return action();};
   if(!['darwin','win32','linux'].includes(platform))throw Error('Observatory runs on macOS, Windows and Linux only.');
@@ -436,7 +448,7 @@ export async function setup({dryRun=false,login=true,start=true,platform=process
 
   // A Linux computer only collects: no dashboard build, no tray app, no native code.
   if(platform==='linux') {
-    await setupLinux(config,configFile,{dryRun,login,start,step,act,log,hasSystemd,lingerIsOff});
+    await setupLinux(config,configFile,{dryRun,login,start,step,act,log,hasSystemd,lingerIsOff,readFirst});
     if(dryRun) {log('Dry run: nothing was changed.');return;}
     log('Checking this computer:');
     try {await runDoctor({log,configFile});}catch {}
@@ -488,6 +500,7 @@ export async function setup({dryRun=false,login=true,start=true,platform=process
     if(await quiet('powershell.exe',['-NoProfile','-NonInteractive','-Command',startMenuShortcut(target.executable)])===null)
       log('  Note: could not add the Start menu entry.');
   });
+  await takeFirstReading(config,{act,log,readFirst});
   if(!login)step('left the login item unchanged (--no-login)');
   else if(platform==='darwin') {
     await act('start the menu bar app now and at login',async()=>{

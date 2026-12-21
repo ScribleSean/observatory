@@ -135,8 +135,8 @@ test('Unknown stays Unknown: no forecast, no pace and no ledger never become zer
   const empty=glanceView(null,{now,timeZone});
   assert.equal(empty.collecting,true,'a first run reads Collecting in both apps, not Unknown');
   assert.equal(empty.updated,'Updated: Unknown');
-  assert.equal(empty.headline.text,'Unknown');
-  assert.equal(empty.headline.used,'Used: Unknown');
+  assert.equal(empty.headline.text,'No limit read yet');
+  assert.equal(empty.headline.used,'No limit read yet');
   assert.deepEqual(empty.limits,[]);
   assert.equal(empty.stale,true);
 });

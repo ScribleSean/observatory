@@ -53,19 +53,25 @@ Set `"grokLimits": true` under `sources` and point `grok` at local files. Both p
 
 ## Gemini and other providers
 
-Gemini's 5-hour and weekly limits come from the installed Antigravity CLI (`agy usage`), which uses its own sign-in. It is read on a Mac where that tool is installed and set up. On Windows and Linux the limits are estimated from the tool's transcripts. `providers` holds the settings of each provider, by id. All are optional:
+Gemini's 5-hour and weekly limits come from the installed Antigravity CLI (`agy usage`), which uses its own sign-in. It is read on a Mac where that tool is installed and set up. Where the tool cannot be read, as on Windows and Linux, requests in its transcripts are counted. After a live reading on that computer they are also scaled into an estimate. `providers` holds the settings of each provider, by id. All are optional:
 
 ```json
-"providers": { "gemini": { "limits": false, "plan": "pro", "path": "/absolute/path/to/agy" } }
+"providers": { "gemini": { "limits": false, "path": "/absolute/path/to/agy" } }
 ```
 
 - `limits`: `false` turns the provider off. Claude, Codex and Grok use their `sources` keys instead.
-- `plan`: the plan to measure an estimate against when the provider does not say which one you have.
+- `plan`: the plan to measure an estimate against when the provider does not say which one you have. Only Codex publishes a size, so it matters only there.
 - `path`: the Antigravity CLI on a Mac, when Observatory does not find it.
 
 ## Estimates
 
-A limit is read live from the provider's own tool when it can be. When it cannot, Observatory counts requests in that tool's local logs and marks the number "estimated". The count is scaled from the last live reading, or measured against the published limit in `scripts/plan-limits.mjs`. Requests made on another computer are not counted. An estimate does not lead the menu bar icon and is not forecast.
+A limit is read live from the provider's own tool when it can be. When it cannot, Observatory counts requests in that tool's local logs and marks the number "estimated". The count is scaled from the last live reading, or measured against the published limit in `scripts/plan-limits.mjs`. Requests made on another computer are not counted. An estimate leads the menu bar icon only while no provider has a live reading, and is then marked, as in "~60%". It is not forecast.
+
+Some limits publish no size: Claude, Grok, and the 5-hour and weekly Gemini limits. Until the first live reading there is nothing to measure against, so the row shows the plain count of requests in that window's length, for example "37 requests" with "on this computer, limit not read yet". A count is not a percent. It has no bar, never leads the icon or the headline and is not forecast. With several computers, a live reading or an estimate from any of them comes before a count, and a count added up from two says "on 2 computers". The first live reading replaces it.
+
+When a limit was never read, the row also says what to do, for example "Sign in to see this limit". While no limit was ever read, the icon says "Not read yet", the headline says "No limit read yet" and there is no bar under it. "Unknown" is for a limit that was read before and has no number now, or that a computer which could not be read may have read. With every limit turned off, both say "Off". "Not set up" means the tool is not installed on this computer.
+
+Setup takes a first reading before it finishes and prints one line for each provider. It stops after 45 seconds, and a failed reading does not fail setup. While a provider that is set up has never been read, Observatory tries again after about a minute, up to three times, then goes back to every five minutes. It never asks a provider sooner than that provider's own wait after a failure.
 
 Each provider is one file in `scripts/providers/`. The interface is described in `scripts/providers/index.mjs`.
 

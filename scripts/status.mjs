@@ -79,13 +79,14 @@ export function describe(status, byAge = 0) {
       // An old reading says its last value with when it was read, the same wording as an old forecast. Past its reset it is Unknown.
       if (item.percentLeft === null && item.lastReading) return `${windowNames[windowId]} ${Math.round(100 - item.lastReading.percentLeft)}% used, ${item.lastReading.asOfLabel}`;
       if (item.percentLeft === null && item.estimate) return `${windowNames[windowId]} about ${Math.round(100 - item.estimate.percentLeft)}% used, estimated`;
-      if (item.percentLeft === null) return `${windowNames[windowId]} ${engine.status === 'ok' ? 'none' : 'Unknown'}`;
+      if (item.percentLeft === null && item.count) return `${windowNames[windowId]} ${item.count.label}`;
+      if (item.percentLeft === null) return `${windowNames[windowId]} ${engine.status === 'ok' ? 'none' : engine.unread ? 'not read yet' : 'Unknown'}`;
       // The stored reset label, as the Week page and the tray show it. Unknown when none is stored or the reset has passed.
       const reset = item.forecast.resetsLabel ? item.forecast.resetsLabel : 'reset Unknown';
       const burn = item.burnPerHour === null ? '' : `, ${item.burnPerHour}%/h`;
       return `${windowNames[windowId]} ${Math.round(100 - item.percentLeft)}% used, ${reset}${burn}, ${item.pace}`;
     });
-    lines.push(`${names[id]}: ${parts.join(' | ')}`);
+    lines.push(`${names[id]}: ${parts.join(' | ')}${engine.next ? `. ${engine.next}.` : ''}`);
   }
   for (const [id, back] of Object.entries(status.nextReturn))
     lines.push(`${names[id]} back at ${back.resetsAt ? clockTime(back.resetsAt) : 'Unknown'}`);

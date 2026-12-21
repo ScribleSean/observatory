@@ -2,7 +2,7 @@
 // at the reset and the computer the reading came from. An account limit is never summed across computers.
 import type { LimitWindowVM, LimitsVM } from '../../../../lib/view-r2.mjs';
 import { claimedRunout } from '../../../../lib/forecast.mjs';
-import { UNKNOWN, clock, dayClock, wholeTimes } from '../views/parts';
+import { NOT_READ, UNKNOWN, clock, dayClock, wholeTimes } from '../views/parts';
 import '../views/more.css';
 
 export type Engine = LimitsVM['engines'][number];
@@ -41,11 +41,20 @@ export const labelled = (window: { basis?: string } | null | undefined, text: st
   [window?.basis !== undefined ? 'estimated' : null, text].filter(Boolean).join(', ');
 export const NOT_REPORTED = 'Not reported';
 
-function Row({ name, window, now, timeZone }: { name: string; window: LimitWindowVM; now: number; timeZone: string }) {
+function Row({ name, window, now, timeZone, unread }: { name: string; window: LimitWindowVM; now: number; timeZone: string; unread: boolean }) {
   const state = windowNow(window, now);
   const title = `${name} ${window.label}`;
   // A window the provider left out of its latest reading reads Not reported and nothing else.
   if (window.state === 'absent') return <div className="lim"><div className="h"><span>{title}</span><b className="unk">{NOT_REPORTED}</b></div></div>;
+  // Use counted for a limit nobody could read: no percent and no bar.
+  if (window.count) {
+    return (
+      <div className="lim">
+        <div className="h"><span>{title}</span><b className="mu">{window.count.text}</b></div>
+        <div className="f"><span>{window.count.note}</span></div>
+      </div>
+    );
+  }
   const estimated = window.basis !== undefined;
   const basis = estimated && window.basis ? <div className="f"><span>From {window.basis}</span></div> : null;
   // An old reading keeps its last value with when it was read, as on every other surface. Pace is never judged on it.
@@ -64,7 +73,7 @@ function Row({ name, window, now, timeZone }: { name: string; window: LimitWindo
       : window.checkedAt ? `Not in the ${clock(window.checkedAt, timeZone, now)} read` : 'Not reported by the app yet';
     return (
       <div className="lim">
-        <div className="h"><span>{title}</span><b className="unk">{window.state === 'off' ? 'Off' : UNKNOWN}</b></div>
+        <div className="h"><span>{title}</span><b className="unk">{window.state === 'off' ? 'Off' : unread ? NOT_READ : UNKNOWN}</b></div>
         <div className="f"><span>{why}</span></div>
       </div>
     );
@@ -94,8 +103,14 @@ function Row({ name, window, now, timeZone }: { name: string; window: LimitWindo
   );
 }
 
-/** Every window of one engine, or only `windowId`. */
+/** Every window of one engine, or only `windowId`. One with no window says why, and what to do about a limit never read. */
 export function LimitMeter({ engine, windowId = null, now, timeZone }: { engine: Engine; windowId?: string | null; now: number; timeZone: string }) {
   const windows = engine.windows.filter(window => windowId === null || window.windowId === windowId);
-  return <>{windows.map(window => <Row key={window.windowId} name={engine.name} window={window} now={now} timeZone={timeZone} />)}</>;
+  const line = windowId !== null ? null : engine.next ?? (windows.length ? null : engine.headline);
+  return (
+    <>
+      {windows.map(window => <Row key={window.windowId} name={engine.name} window={window} now={now} timeZone={timeZone} unread={engine.unread} />)}
+      {line && <div className="lim">{!windows.length && <div className="h"><span>{engine.name}</span><b className="unk">{engine.off ? 'Off' : engine.unread ? NOT_READ : UNKNOWN}</b></div>}<div className="f"><span>{line}</span></div></div>}
+    </>
+  );
 }

@@ -68,20 +68,22 @@ test('Gemini reads its own windows from the usage command and leaves other model
   for(const bad of ['','{}',usage([]),JSON.stringify({status:'ERROR'}),usage([{id:'gemini-5h',window:'5h',remaining_fraction:7}])])assert.equal(parseUsage(bad,now),null);
 });
 
-test('Gemini is not connected without its tool, live with it, and estimated from transcripts when the command fails',()=>withHome(async({home,context})=>{
+test('Gemini is not connected without its tool, counted before its first reading, live with it, and estimated from transcripts when the command fails',()=>withHome(async({home,context})=>{
   assert.equal((await gemini.read(context())).status,'not-connected');
   const cli=path.join(home,'.gemini','antigravity-cli'),logs=path.join(cli,'brain','one','.system_generated','logs'),command=path.join(home,'agy-test');
-  await mkdir(logs,{recursive:true});
+  // Installed and set up, with no session yet and a failed first read: that is not a tool that is missing.
   await mkdir(path.join(cli,'cache'),{recursive:true});
   await writeFile(path.join(cli,'cache','onboarding.json'),'{}');
   await writeFile(command,'',{mode:0o755});
+  const fresh=await gemini.read(context({platform:'mac',providers:{gemini:{path:command}}}),{run:async()=>({output:null,ending:'failed'})});
+  assert.deepEqual([fresh.status,fresh.unread,fresh.next,fresh.canRead],['unavailable',true,'Run agy once to check its sign-in',undefined]);
+  await mkdir(logs,{recursive:true});
   const line=(at,type='PLANNER_RESPONSE')=>JSON.stringify({type,created_at:iso(at),content:'private words'})+'\n';
   await writeFile(path.join(logs,'transcript.jsonl'),line(now-2*H)+line(now-H)+line(now-H,'USER_INPUT'));
-  // Never read live: the published daily limit, for the plan the settings name or an assumed one.
+  // Never read live: its own two windows are counted. The daily limit of the Gemini CLI is another product's.
   const failing={run:async()=>({output:null,ending:'failed'})},config={platform:'mac',providers:{gemini:{path:command}}};
-  const daily=await gemini.read(context(config),failing);
-  assert.deepEqual(daily.windows.map(window=>[window.window,window.source,window.remainingPercent]),[['daily','estimated',99.9]]);
-  assert.match(daily.windows[0].basis,/2 requests .* published pro limit of 1500, plan assumed/);
+  const unread=await gemini.read(context({...config,providers:{gemini:{path:command,plan:'pro'}}}),failing);
+  assert.deepEqual([unread.windows,unread.counts.map(row=>[row.window,row.count])],[[],[['five_hour',2],['weekly',2]]]);
   const live=await gemini.read(context(config),{run:async(file,args)=>{assert.equal(file,'/usr/bin/sandbox-exec');assert.ok(args.includes(command) && args.includes('usage'));return {output:LIVE,ending:'read'};}});
   assert.deepEqual(live.windows.map(window=>[window.window,window.source]),[['five_hour','live'],['weekly','live']]);
   // Three hours later the command fails: the 5-hour window reset an hour ago and one request came after it.
@@ -109,6 +111,7 @@ test('an estimate says what it is based on and never passes 100%',()=>{
   assert.deepEqual(publishedLimit('codex',300,{detected:'plus'}),{limit:15,plan:'plus',assumed:false});
   assert.equal(publishedLimit('codex',300).assumed,true);
   assert.equal(publishedLimit('grok',10080),null);
+  for(const minutes of [300,1440,10080])assert.equal(publishedLimit('gemini',minutes,{configured:'pro'}),null);
 });
 
 test('a live window is never replaced, and a window the plan lacks is not made up',()=>withHome(async({context})=>{

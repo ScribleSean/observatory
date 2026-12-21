@@ -37,12 +37,14 @@ namespace Observatory
         public string AsOf;
         // Share used, 0 to 1, or null when Unknown.
         public double? Fraction;
+        // "37 requests": a count of use for a limit that was never read. It is no share, so it gets no bar.
+        public bool Counted { get { return !Fraction.HasValue && Percent.Length > 0 && char.IsDigit(Percent[0]) && !Percent.EndsWith("%", StringComparison.Ordinal); } }
         // The whole row in words, for the tooltip, so nothing cut short is lost.
         public string Label
         {
             get
             {
-                var parts = new List<string> { Name, Percent == "Unknown" || Percent == "Off" ? Percent : Percent + " used" };
+                var parts = new List<string> { Name, Percent.EndsWith("%", StringComparison.Ordinal) ? Percent + " used" : Percent };
                 if (Resets != null) parts.Add("resets " + Resets);
                 if (AsOf != null) parts.Add(AsOf);
                 return string.Join(", ", parts);
@@ -86,6 +88,9 @@ namespace Observatory
         // one, or the combined.json fallback) nothing is known: the stale shape and Unknown, never Off.
         public string IconState = "stale", IconText = "Unknown", IconTip = "Unknown", StaleText, StaleTip;
         public double? IconFraction, StaleFraction;
+        // No limit was ever read: the head line says so and has no bar.
+        public bool Unread;
+        public const string NotRead = "Not read yet", NoLimit = "No limit read yet";
         // Claude Code reads signed out (glance.json "signIn", lib/glance-view.mjs). On this computer the panel offers its
         // button, which runs scripts/claude-sign-in.mjs. SignInMessage is that script's line from sign-in.json while it
         // runs, or how a recent one failed.
@@ -96,6 +101,8 @@ namespace Observatory
         // Read only from combined.json, the fallback.
         public string Sentence, Menu;
         public DateTime? Updated;
+        // When to read again sooner than usual: a provider that is set up has not been read yet (scripts/first-reading.mjs).
+        public DateTime? RetryAt;
         public string Notice;
         public bool Refreshing;
         public DateTime Now = DateTime.UtcNow;
@@ -117,7 +124,7 @@ namespace Observatory
         // The icon to draw now: as stored, or its stored stale form once glance.json is older than a snapshot may be.
         public string ShownIcon { get { return Old && StaleText != null ? "stale" : IconState; } }
         public double? ShownFraction { get { return Old && StaleText != null ? StaleFraction : IconFraction; } }
-        public string ShownTip { get { return Old && StaleText != null ? StaleTip : IconTip; } }
+        public string ShownTip { get { return Notice != null && Notice.StartsWith("Collecting", StringComparison.Ordinal) && IconTip == "Unknown" ? NoLimit : Old && StaleText != null ? StaleTip : IconTip; } }
 
         public static DateTime? Date(object value)
         {
@@ -173,7 +180,7 @@ namespace Observatory
         // glance.json: drawn as it is.
         public static PanelState ParseGlance(Dictionary<string, object> json, DateTime now)
         {
-            var state = new PanelState { Now = now, Updated = Date(Get(json, "updatedAt")), UpdatedText = Get(json, "updated") as string };
+            var state = new PanelState { Now = now, Updated = Date(Get(json, "updatedAt")), UpdatedText = Get(json, "updated") as string, RetryAt = Date(Get(json, "retryAt")) };
             // Nothing read yet: the first-run notice, the same as with no snapshot at all.
             object collecting = Get(json, "collecting");
             if (collecting is bool && (bool)collecting) state.Notice = "Collecting the first reading\u2026";
@@ -188,6 +195,8 @@ namespace Observatory
             state.Used = Get(head, "used") as string;
             state.Resets = Get(head, "resets") as string;
             state.Fraction = Share(Get(head, "fraction"));
+            object unread = Get(head, "unread");
+            state.Unread = unread is bool && (bool)unread;
             foreach (var row in Rows(Get(json, "limits")))
             {
                 state.Limits.Add(new LimitRow
@@ -269,6 +278,8 @@ namespace Observatory
             var state = new PanelState { Now = now, Updated = Date(Get(json, "generatedAt")) };
             var glance = Get(json, "glance") as Dictionary<string, object>;
             if (glance == null) { state.Notice = "Collecting the first reading…"; return state; }
+            object never = Get(glance, "unread");
+            if (never is bool && (bool)never && Get(glance, "title") as string == NoLimit) { state.Unread = true; state.Used = state.IconTip = NoLimit; state.IconText = NotRead; }
             var engines = new List<EngineRow>();
             var forecast = Get(glance, "forecast") as Dictionary<string, object>;
             if (forecast != null)
@@ -317,13 +328,13 @@ namespace Observatory
                     continue;
                 }
                 string name = engines.Where(engine => engine.Id == provider).Select(engine => engine.Name).FirstOrDefault() ?? Get(row, "name") as string ?? "Unknown";
-                object spent = Get(row, "spent"), low = Get(row, "low");
+                object spent = Get(row, "spent"), low = Get(row, "low"), rowUnread = Get(row, "unread");
                 state.Limits.Add(new LimitRow
                 {
                     Engine = provider,
                     Name = name + " " + window,
                     Fraction = used.HasValue ? used.Value / 100 : (double?)null,
-                    Percent = used.HasValue ? Whole(used.Value) + "%" : "Unknown",
+                    Percent = used.HasValue ? Whole(used.Value) + "%" : rowUnread is bool && (bool)rowUnread ? NotRead : "Unknown",
                     Tone = !used.HasValue ? "muted" : spent is bool && (bool)spent ? "out" : low is bool && (bool)low ? "low" : "normal",
                 });
             }
@@ -611,8 +622,14 @@ namespace Observatory
                     }
                     var engine = new EngineRow { Id = s.HeadEngine ?? "", Status = s.HeadTone };
                     Color tone = s.Old ? p.Muted : engine.Status == "out" ? p.Error : engine.Status == "runs-out" ? p.Warning : p.Provider(engine.Id);
-                    if (draw) Bar(g, p, new RectangleF(left, y, right - left, 6), s.Fraction, tone);
-                    y += 6 + 14;
+                    if (!s.Unread || s.Fraction.HasValue)
+                    {
+                        var headBar = new RectangleF(left, y, right - left, 6);
+                        if (draw) Bar(g, p, headBar, s.Fraction, tone);
+                        Place("head.bar", headBar);
+                        y += 6;
+                    }
+                    y += 14;
                     y = SignIn(g, s, p, draw, hits, body, small, wrap, left, right, y);
 
                     // Every other limit window, any engine. The value and reset columns are as wide as their longest text, so they
@@ -661,7 +678,7 @@ namespace Observatory
                             {
                                 using (var dot = new SolidBrush(fade(color))) g.FillEllipse(dot, cx, mid - 3.5f, 7, 7);
                                 Line(g, row.Name, body, fade(p.Text), nameBox, StringAlignment.Near);
-                                Bar(g, p, barBox, row.Fraction, fade(color));
+                                if (!row.Counted) Bar(g, p, barBox, row.Fraction, fade(color));
                                 Line(g, row.Percent, body, fade(figure), valueBox, oneLine ? StringAlignment.Far : StringAlignment.Near);
                                 if (row.Resets != null) Line(g, row.Resets, small, fade(p.Muted), resetsBox, StringAlignment.Far);
                             }
@@ -975,7 +992,7 @@ namespace Observatory
             tickTimer.Tick += (sender, e) => RunTick();
             tickTimer.Start();
             readTimer.Interval = 30 * 1000;
-            readTimer.Tick += (sender, e) => Show();
+            readTimer.Tick += (sender, e) => { Show(); RetryIfDue(); };
             readTimer.Start();
             openTimer.Tick += (sender, e) => CheckServer();
             Show();
@@ -1036,6 +1053,13 @@ namespace Observatory
                 return process;
             }
             catch { nodeMissing = true; return null; }
+        }
+
+        // One tick for each retryAt: a tick that started after it has already answered it.
+        void RetryIfDue()
+        {
+            var retry = panel.State == null ? null : panel.State.RetryAt;
+            if (retry.HasValue && retry.Value <= DateTime.UtcNow && tickStarted < retry.Value) RunTick();
         }
 
         void RunTick()

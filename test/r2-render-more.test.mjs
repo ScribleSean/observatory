@@ -27,6 +27,9 @@ const { TokensBody } = await load('/app/viewer/r2/views/Tokens.tsx');
 const { ScreenTimeBody } = await load('/app/viewer/r2/views/ScreenTime.tsx');
 const { DriftBody, setupRows } = await load('/app/viewer/r2/views/Drift.tsx');
 const { GrokRequestsRow } = await load('/app/viewer/r2/blocks/GrokRequests.tsx');
+const { LimitMeter: LimitsNow } = await load('/app/viewer/r2/blocks/more.tsx');
+const { R2Context } = await load('/app/viewer/r2/data.ts');
+const { LimitMeter } = await load('/app/viewer/r2/blocks/LimitMeter.tsx');
 const { SettingsBody, firstLedgerDate, COLLECT_EVERY_MINUTES } = await load('/app/viewer/r2/views/Settings.tsx');
 const { dayColumns, Columns, PLOT, barHint, tapAction, drillUnit } = await load('/app/viewer/r2/views/parts.tsx');
 
@@ -140,6 +143,51 @@ test('an estimate says so on Limits and the Overview, beside an older live readi
   }
   const vm = { total: num(3, '3', { unit: 'requests' }), days: [], weekly: { remaining: 90, resetsAt: null, checkedAt: null, resets: null, basis: '3 requests' } };
   assert.ok(html(createElement(GrokRequestsRow, { vm, label: 'This week' })).includes('weekly limit 10% used, estimated'));
+});
+
+test('a limit that was never read shows its count and what to do on Limits and the Overview, with no percent or bar', () => {
+  const at = new Date(NOW).toISOString();
+  const count = (bucket, window, durationMinutes, value) => ({ bucket, window, durationMinutes, count: value, checkedAt: at, seen: false });
+  const source = (provider, counts, next) => ({ status: 'unavailable', provider, scope: 'account', windows: [], unread: true, ...(counts.length ? { counts } : {}), next });
+  const snapshot = ownSnapshot('Mac', NOW, value => ({ ...value,
+    claudeLimits: { ...source('Claude Code', [count('claude', 'five_hour', 300, 37), count('claude', 'seven_day', 10080, 212)], 'Sign in to see this limit'), status: 'needs-auth' },
+    quota: source('Codex', [], 'Install Codex to read this limit'),
+    grokLimits: source('Grok', [count('grok', 'weekly', 10080, 9)], 'Open Grok Bot once to read this limit'),
+    providerLimits: { gemini: source('Gemini', [count('gemini', 'weekly', 10080, 5)], 'Set up the agy CLI to read this limit') } }));
+  const seen = combine([{ host: 'Mac', snapshot }], { now: NOW });
+  const scope = { devices: ['Mac'], range: { unit: 'week', anchor: '2026-11-18' }, sources: ['claude', 'codex', 'grok'] };
+  const limits = clean(html(createElement(Limits, { snapshot: seen, scope, now: NOW })).replace(/<!-- -->/g, ''), 'Limits');
+  assert.ok(limits.includes('37<small>requests</small>') && limits.includes('212<small>requests</small>'), 'the strip');
+  for (const text of ['Install Codex to read this limit', 'Set up the agy CLI to read this limit', 'Open Grok Bot once to read this limit', '9 requests on Test Mac, limit not read yet', '5 requests']) assert.ok(limits.includes(text), text);
+  assert.doesNotMatch(limits, /\d+%<|% used/, 'no percent anywhere');
+  assert.doesNotMatch(limits, /Unknown/, 'nothing was read, so nothing is Unknown');
+  // With no log to count, each block says it was not read and what to do.
+  const bare = combine([{ host: 'Mac', snapshot: ownSnapshot('Mac', NOW, value => ({ ...value, limitHistory: [], claudeLimits: source('Claude Code', [], 'No reading yet, trying again'),
+    quota: source('Codex', [], 'Sign in to see this limit'), grokLimits: source('Grok', [], 'Open Grok Bot once to read this limit') })) }], { now: NOW });
+  const first = html(createElement(Limits, { snapshot: bare, scope, now: NOW })).replace(/<!-- -->/g, '');
+  assert.ok(first.includes('weekly limit not read yet') && first.includes('No reading yet, trying again') && first.match(/Not read yet/g).length >= 6);
+  assert.doesNotMatch(first, /Unknown/);
+  const block = html(createElement(R2Context, { value: { snapshot: bare, scope, now: NOW, frame: { timeZone: 'America/New_York', period: { label: 'This week' } } } },
+    createElement(LimitsNow, { element: { type: 'LimitMeter', props: { engine: 'claude' } } })));
+  assert.ok(block.includes('Not read yet') && block.includes('Sign in to see this limit'), 'Codex keeps its row while it is not read');
+  assert.doesNotMatch(block, /Unknown/);
+  const overview = (fields, options = {}) => {
+    const snapshot = combine([{ host: 'Mac', snapshot: ownSnapshot('Mac', NOW, value => ({ ...value, limitHistory: [], ...fields })) }], { now: NOW, ...options });
+    return html(createElement(R2Context, { value: { snapshot, scope, now: NOW, frame: { timeZone: 'America/New_York', period: { label: 'This week' } } } },
+      createElement(LimitsNow, { element: { type: 'LimitMeter', props: { engine: 'claude' } } }))).replace(/<!-- -->/g, '');
+  };
+  // Signed out with nothing to count, the block still has a row. The Overview has no sign-in line of its own.
+  const signedOut = overview({ claudeLimits: { ...source('Claude Code', [], 'Sign in to see this limit'), status: 'needs-auth' } });
+  assert.match(signedOut, /Claude Code<\/span><b class="unk">Not read yet<\/b>.*Sign in to see this limit/);
+  // Read before and lost, or turned off, it says that instead of nothing.
+  assert.match(overview({ claudeLimits: { status: 'needs-auth', provider: 'Claude Code', scope: 'account', windows: [] } }), /Claude Code<\/span><b class="unk">Unknown<\/b>.*signed out/);
+  assert.match(overview({ claudeLimits: source('Claude Code', [], 'No reading yet, trying again') }, { engines: { claude: 'off' } }), /Claude Code<\/span><b class="unk">Off<\/b>/);
+  const codexOff = overview({ claudeLimits: source('Claude Code', [], 'No reading yet, trying again'), quota: source('Codex', [], 'Install Codex to read this limit') }, { engines: { codex: 'off' } });
+  assert.ok(!codexOff.includes('Install Codex') && !codexOff.includes('>Codex<'), 'a limit turned off gives no advice');
+  const row = extra => html(createElement(GrokRequestsRow, { vm: { total: num(3, '3', { unit: 'requests' }), days: [], weekly: null, counted: null, next: null, unread: false, absent: false, ...extra }, label: 'This week' }));
+  assert.ok(row({ unread: true }).includes('weekly limit not read yet') && row({ absent: true }).includes('weekly limit not reported') && row({ counted: '5 requests on Test Mac, no current limit reading' }).includes('weekly limit Unknown') && row({ off: true, unread: true }).includes('weekly limit off') && row({}).includes('weekly limit Unknown'), 'read before and lost stays Unknown');
+  const meters = html(createElement(LimitMeter, { engine: buildOverview(seen, scope, { now: NOW }).limits.find(engine => engine.engine === 'claude'), now: NOW, timeZone: 'UTC' }));
+  assert.ok(meters.includes('37 requests') && meters.includes('on Test Mac, limit not read yet') && !meters.includes('%') && !meters.includes('role="meter"'));
 });
 
 test('a limit used up by estimate is flagged as an estimate', () => {
