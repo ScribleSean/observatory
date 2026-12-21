@@ -116,9 +116,11 @@ test('running and state: working, waiting and idle',async()=>{
 // more than five minutes, the session ran outside a git repository, and Running now said None.
 test('a Claude Code session its process reports busy runs, even with a quiet transcript and no repository',async()=>{
   const id='0b1c2d3e-4f50-4617-8a9b-0c1d2e3f4a5b';
-  const quiet={last:NOW-12*MIN,live:{last:NOW-20*MIN,stop:'tool_use',lastRole:'assistant',pending:1},repo:null,gitRepo:null,
-    requests:[{key:'q-main',at:NOW-20*MIN,model:'claude-opus-5-5',values:[1,1,1,1],agent:null},
-      {key:'q-agent',at:NOW-12*MIN,model:'claude-opus-5-5',values:[1,1,1,1],agent:'a1'}],agents:[{key:'a1',kind:'other'}]};
+  // Quiet for longer than IDLE_MS, so only the busy status keeps it working rather than idle.
+  const quiet={last:NOW-20*MIN,live:{last:NOW-25*MIN,stop:'tool_use',lastRole:'assistant',pending:1},repo:null,gitRepo:null,
+    requests:[{key:'q-main',at:NOW-25*MIN,model:'claude-opus-5-5',values:[1,1,1,1],agent:null},
+      {key:'q-agent',at:NOW-20*MIN,model:'claude-opus-5-5',values:[1,1,1,1],agent:'a1'}],agents:[{key:'a1',kind:'other'}]};
+  assert.ok(NOW-quiet.last>IDLE_MS);
   const before=await build([session({id,...quiet})]);
   assert.deepEqual(current(before.row).sessions.map(listed=>[listed.running,listed.state]),[[false,null]]);
   const busy=await build([session({id,...quiet})],{busy:new Set([id])});
