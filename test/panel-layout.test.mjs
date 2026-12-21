@@ -91,7 +91,7 @@ const GLANCES = {
       { engine: 'codex', name: 'Codex', note: null, binding: 'secondary', windows: [
         win('primary', '5-hour', 'Unknown', null, null, false, { tone: 'muted' }), win('secondary', 'Weekly', '19%', 0.19, 'Mon 6 PM', true, { tone: 'muted', asOf: 'as of Nov 18, 4:26 AM' })] },
       { engine: 'grok', name: 'Grok', note: 'No limit data', binding: null, windows: [] },
-      { engine: 'gemini', name: 'Gemini', note: 'No limit data', binding: null, windows: [] }] },
+      { engine: 'gemini', name: 'Gemini', note: 'Gemini shares no limits locally', binding: null, windows: [] }] },
   'no provider has limit data': { ...base, running: null, flag: null,
     headline: { engine: null, text: 'Claude is signed out. Grok has 4 requests today.', tone: 'unknown', used: 'Used: Unknown', resets: null, fraction: null },
     limits: [],
@@ -99,7 +99,7 @@ const GLANCES = {
       { engine: 'claude', name: 'Claude', note: 'Signed out', binding: null, windows: [] },
       { engine: 'codex', name: 'Codex', note: 'Off in settings', binding: null, windows: [] },
       { engine: 'grok', name: 'Grok', note: 'No limit data  ·  4 requests today', binding: null, windows: [] },
-      { engine: 'gemini', name: 'Gemini', note: 'No limit data', binding: null, windows: [] }] },
+      { engine: 'gemini', name: 'Gemini', note: 'Gemini shares no limits locally', binding: null, windows: [] }] },
 };
 
 // The rule of PanelState.folded in Glance.swift: a row is left out of the list when it names a readout entry (its

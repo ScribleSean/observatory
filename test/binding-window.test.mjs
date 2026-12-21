@@ -101,7 +101,7 @@ test('the panel lists every provider and every window, marks each binding window
     ['Claude', 'seven_day', null, [['5-hour', '40%', false], ['Weekly', '45%', true]]],
     ['Codex', 'primary', null, [['5-hour', '10%', true], ['Weekly', '5%', false]]],
     ['Grok', null, 'No limit data', []],
-    ['Gemini', null, 'No limit data', []],
+    ['Gemini', null, 'Gemini shares no limits locally', []],
   ]);
   assert.ok(view.providers[0].windows.every(window => typeof window.resets === 'string'));
   // Codex turned off in the settings file says so, and a provider whose window has no current reading binds nothing.

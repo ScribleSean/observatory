@@ -16,8 +16,10 @@ import {TOOL_CATEGORIES} from './sources/activity.mjs';
 export const WEEK_MS=7*24*3600000;
 export const SLOT_MS=15*60000; // freshness-exempt: the fan-out timeline's slot width
 // Running and state, from the transcript and the process list:
-// - running: a live process of this tool was seen in the session's repository (the most recently
-//   active session there takes it), or the transcript moved in the last RUNNING_MS.
+// - running: Claude Code's own session file says the session's process is busy with a turn (a turn
+//   waiting on a long tool call or on a subagent writes nothing for minutes), a live process of this
+//   tool was seen in the session's repository (the most recently active session there takes it), or
+//   the transcript moved in the last RUNNING_MS.
 // - state, while running: 'idle' once nothing was written for IDLE_MS, else 'waiting' when the last
 //   turn ended (the model stopped with end_turn) and no tool call is still waiting for its result,
 //   else 'working'.
@@ -179,11 +181,11 @@ function sessionRow(source,session,requests,period,ctx) {
   // The session's own thread and its subagents: a subagent still working keeps the session working.
   const lastAt=Math.max(session.live?.last ?? -Infinity,session.last ?? -Infinity,inPeriod.at(-1).at);
   const agentBusy=[...agents.values()].some(span=>ctx.now-span.last<=RUNNING_MS);
-  const running=current && (ctx.matched || ctx.now-lastAt<=RUNNING_MS);
+  const running=current && (ctx.busy===true || ctx.matched || ctx.now-lastAt<=RUNNING_MS);
   let state=null;
   if(running) {
     const ended=session.live?.stop==='end_turn' && session.live?.pending===0 && session.live?.lastRole!=='user';
-    state=ctx.now-lastAt>IDLE_MS?'idle':ended && !agentBusy?'waiting':'working';
+    state=ctx.busy===true?'working':ctx.now-lastAt>IDLE_MS?'idle':ended && !agentBusy?'waiting':'working';
   }
   const recent=requests.filter(request=>request.at>=ctx.now-RATE_MS && request.at<=ctx.now);
   return {id:ledgerId(source.id,session.id),title:session.title ?? null,
@@ -235,8 +237,9 @@ function topModelOf(requests) {
 }
 
 // read: the result of scripts/sources/index.mjs readLedgerSources. limits: {claudeLimits, quota}.
-// live: this computer's readSessions row. git and cache are passed through to the commit join.
-export async function buildLedger({host,read,limits={},live=null,now=Date.now(),timeZone=TIME_ZONE,git,cache=null,join=joinCommits,deadline=Infinity}) {
+// live: this computer's readSessions row. busy: the ids of Claude Code sessions busy with a turn now
+// (scripts/claude-busy.mjs), or null. git and cache are passed through to the commit join.
+export async function buildLedger({host,read,limits={},live=null,busy=null,now=Date.now(),timeZone=TIME_ZONE,git,cache=null,join=joinCommits,deadline=Infinity}) {
   const collectedAt=iso(now);
   const plans=read.tools.map(tool=>({tool,periods:periodsFor(tool.source,limits,now)}));
   const since=Math.min(...plans.flatMap(plan=>plan.periods.map(period=>period.start)),now);
@@ -263,6 +266,7 @@ export async function buildLedger({host,read,limits={},live=null,now=Date.now(),
         const shipped=joined.shipped.get(key);
         const ctx={now,topModel,smallModel,kinds:new Map(session.agents.map(agent=>[agent.key,agent.kind])),
           agentStarts,ownAgents:new Set(agentStarts.keys()),matched:matched.has(session),
+          busy:source.id==='claude' && busy instanceof Set && typeof session.id==='string' && busy.has(session.id.toLowerCase()),
           resumes:source.autoResume?autoResumes(session,requests):null,
           shipped:joinFailed?null:shipped ?? {commits:[],branches:[]},
           unreadRepos:joinFailed?new Set(session.writes.map(write=>write.repo)):joined.unread};

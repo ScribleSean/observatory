@@ -112,6 +112,22 @@ test('running and state: working, waiting and idle',async()=>{
   assert.ok(previous.sessions.every(listed=>!listed.running && listed.state===null));
 });
 
+// Dec 20: a desktop-app Code session waited on an Opus subagent that sat in a long build. Neither transcript moved for
+// more than five minutes, the session ran outside a git repository, and Running now said None.
+test('a Claude Code session its process reports busy runs, even with a quiet transcript and no repository',async()=>{
+  const id='0b1c2d3e-4f50-4617-8a9b-0c1d2e3f4a5b';
+  const quiet={last:NOW-12*MIN,live:{last:NOW-20*MIN,stop:'tool_use',lastRole:'assistant',pending:1},repo:null,gitRepo:null,
+    requests:[{key:'q-main',at:NOW-20*MIN,model:'claude-opus-5-5',values:[1,1,1,1],agent:null},
+      {key:'q-agent',at:NOW-12*MIN,model:'claude-opus-5-5',values:[1,1,1,1],agent:'a1'}],agents:[{key:'a1',kind:'other'}]};
+  const before=await build([session({id,...quiet})]);
+  assert.deepEqual(current(before.row).sessions.map(listed=>[listed.running,listed.state]),[[false,null]]);
+  const busy=await build([session({id,...quiet})],{busy:new Set([id])});
+  assert.deepEqual(current(busy.row).sessions.map(listed=>[listed.running,listed.state]),[[true,'working']]);
+  // Codex sessions never match a Claude Code id.
+  const codexRow=await build([session({id,...quiet})],{busy:new Set([id]),source:codex});
+  assert.equal(current(codexRow.row).sessions[0].running,false);
+});
+
 test('auto-resume counts spend after a limit hit only when nobody typed',async()=>{
   const hit=NOW-5*3600000;
   const requests=[{key:'r1',at:hit+3600000,model:'claude-opus-5-5',values:[0,0,0,100000],agent:null}];
