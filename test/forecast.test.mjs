@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readingsFor, windowForecast, engineForecast, scarcest, sentence, when, between, projection, burnAfter, forecast, lookbackMs, offReason, earlyMs, tooEarly } from '../lib/forecast.mjs';
+import { readingsFor, windowForecast, engineForecast, scarcest, sentence, when, between, projection, burnAfter, forecast, lookbackMs, offReason, earlyMs, tooEarly, lastReading } from '../lib/forecast.mjs';
 import { ENGINE_OFF_MS } from '../lib/freshness.mjs';
 
 const HOUR = 3600000;
@@ -544,4 +544,17 @@ test('a runaway burn inside the gate is forecast, a modest one is not', () => {
   assert.equal(windowForecast(at(25, 9)).status, 'early');
   // A quarter or less left is forecast whatever the time: 76 used at 9.5% is under three times, but tight.
   assert.equal(tooEarly(at(76, 9.5)), false);
+});
+
+// Dec 20: Grok Bot's cached weekly reading stays good for a day, so its row is current (not stale) once it is past the
+// ten minutes a fresh reading gets. The panel then showed Unknown instead of the reading with its date.
+test('a current reading older than a fresh one shows dated instead of Unknown', () => {
+  const now = Date.parse('2026-12-21T04:39:00Z');
+  const row = { provider: 'grok', window: 'Weekly', remaining: 77.3, stale: false, checkedAt: '2026-12-21T03:21:36Z', resetsAt: '2026-12-22T22:30:41Z' };
+  const reading = lastReading(row, now, 'America/New_York');
+  assert.equal(reading.remaining, 77.3);
+  assert.match(reading.asOf, /10:21/);
+  assert.deepEqual(lastReading({ ...row, checkedAt: '2026-12-21T04:35:00Z' }, now, 'America/New_York'), { remaining: 77.3, asOf: null });
+  assert.equal(lastReading({ ...row, resetsAt: '2026-12-21T04:00:00Z' }, now, 'America/New_York'), null);
+  assert.equal(lastReading({ ...row, stale: undefined }, now, 'America/New_York'), null);
 });
