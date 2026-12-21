@@ -19,7 +19,8 @@ import {collectQuota,findCodexExecutable} from './collect-quota.mjs';
 import {findWindowsQuotaClient,readWindowsQuotaSnapshot} from './windows-quota.mjs';
 import {cleanClaudeTokenSource,unavailableClaudeTokenSource,attachProviderTokenEstimates} from './provider-token-sources.mjs';
 import {claudeEnvironment} from '../lib/claude-env.mjs';
-import {readClaudeLimits,claudeLimitsSource,ensureClaudeLimitsFolder,withinTime} from './claude-limits.mjs';
+import {readBusyClaudeSessions} from './claude-busy.mjs';
+import {readClaudeLimits,readUsageCache,claudeLimitsSource,ensureClaudeLimitsFolder,withinTime} from './claude-limits.mjs';
 import {readGrokUsage,notConnected as grokNotConnected} from './grok-usage.mjs';
 import {windowsPowerShellEnvironment,windowsPowerShellFileArguments} from './windows-powershell.mjs';
 import {readModelDriftRoots} from './read-model-drift.mjs';
@@ -128,10 +129,12 @@ export function defaultReaders(config) {
         cacheFile:cache?null:path.join(await privateFolder(config.dataFolder,'private-ledger'),'parse-cache.json'),
         since:since ?? now.getTime()-2*WEEK_MS-86400000,deadline:readDeadline});
     },
+    claudeBusy:async()=>readBusyClaudeSessions((await roots())[0]?.claudeFolder ?? null),
     grokLimits:()=>readGrokUsage({appFolder:config.grok?.appFolder ?? null,requestLog:config.grok?.requestLog ?? null,timeZone:TIMEZONE}),
     claudeLimits:async()=>{
       await ensureClaudeLimitsFolder(config.dataFolder);
-      return withinTime(readClaudeLimits(config.dataFolder,{enabled:true,environment:claudeEnvironment(config)}),20000);
+      const environment=claudeEnvironment(config);
+      return withinTime(readClaudeLimits(config.dataFolder,{enabled:true,environment,readCache:()=>readUsageCache(environment)}),20000);
     },
   };
 }
@@ -169,7 +172,7 @@ const unavailableHistory=(host,status,checkedAt)=>({host,status,checkedAt,schema
 
 // The ledger row and the daily ledger history, from one read and one commit join. `store` is the private
 // history store (scripts/ledger-store.mjs), or null to build the ledger row only.
-async function ledgerAndHistory({host,readers,ledgerRead,store,now,limits,live,titles,join=joinCommits,git,started=Date.now()}) {
+async function ledgerAndHistory({host,readers,ledgerRead,store,now,limits,live,busy=null,titles,join=joinCommits,git,started=Date.now()}) {
   const nowMs=now.getTime(),timeZone=TIMEZONE;
   const tools=ledgerRead.tools.map(tool=>tool.source.id);
   let plan=null;
@@ -205,7 +208,7 @@ async function ledgerAndHistory({host,readers,ledgerRead,store,now,limits,live,t
     joined=await join([...sessions.values()],{since,until:nowMs,...(git?{git}:{}),cache:ledgerRead.cache ?? null,
       deadline:Date.now()+joinMs({started,now:Date.now(),backfill:backfilled.length>0})});
   } catch {joined=null;}
-  const {row}=await buildLedger({host,read:ledgerRead,limits,live,now:nowMs,cache:ledgerRead.cache ?? null,
+  const {row}=await buildLedger({host,read:ledgerRead,limits,live,busy,now:nowMs,cache:ledgerRead.cache ?? null,
     join:async()=>{if(!joined)throw Error('Commit join failed');return joined;}});
   if(!plan)return {row,history:null};
   // A history that cannot be built or kept reads as unavailable. The ledger row stands either way.
@@ -299,7 +302,10 @@ export async function buildSnapshot(config,readers,{previous=null,now=new Date()
     const titles=config.sessions?.titles!==false;
     try {
       // What was read is saved before asking git, so a tick stopped during the join does not read it all again.
-      const built=await ledgerAndHistory({host,readers,ledgerRead,store:ledgerStore,now,limits:{claudeLimits,quota},live:sessions,titles,join,git,started:ledgerStarted});
+      // Which Claude Code sessions are mid-turn, read only when Claude Code's transcripts are, and never stored.
+      let busy=null;
+      if(config.sources.claudeCode && readers.claudeBusy)try {busy=await readers.claudeBusy();} catch {busy=null;}
+      const built=await ledgerAndHistory({host,readers,ledgerRead,store:ledgerStore,now,limits:{claudeLimits,quota},live:sessions,busy,titles,join,git,started:ledgerStarted});
       ledger=cleanLedgerRow(built.row,{titles,salt:titles?null:await titleSalt(config.dataFolder)});
       if(built.history)try {ledgerHistory=cleanLedgerHistory(built.history,{titles});} catch {}
     } catch {ledger={host,status:'unavailable',collectedAt:at};}

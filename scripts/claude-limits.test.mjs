@@ -5,7 +5,7 @@ import {realpathSync} from 'node:fs';
 import fs from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {ALLOWANCE_CHANGE_POINTS,claudeLimitsSource,extractClaudeLimits,mergeClaudeLimits,readClaudeLimits,recordClaudeLimits} from './claude-limits.mjs';
+import {ALLOWANCE_CHANGE_POINTS,claudeConfigFile,claudeLimitsSource,cleanUsageCache,extractClaudeLimits,mergeClaudeLimits,readClaudeLimits,readUsageCache,recordClaudeLimits} from './claude-limits.mjs';
 
 
 
@@ -250,4 +250,106 @@ test('a model line is kept beside the windows, replaced by the next read and ser
   assert.equal(claudeLimitsSource(JSON.parse(await readFile(path.join(runtime,'claude-limits','limits.json'),'utf8')),{enabled:true,now:now+120000}).models,undefined);
   // Past its reset a model line is not served.
   assert.equal(claudeLimitsSource({...stored,windows:{seven_day:{usedPercentage:1,resetsAt:seconds+7*86400,observedAt:seconds}}},{enabled:true,now:(seconds+3*86400+1)*1000}).models,undefined);
+});
+
+// Claude Code's config file keeps the usage it last fetched. These are the fields the cache reader looks at.
+const cachedConfig=({five=38,seven=15,fetchedAt=now,account='synthetic-account'}={})=>({oauthAccount:{accountUuid:'synthetic-account',emailAddress:'synthetic@example.invalid'},
+  cachedUsageUtilization:{fetchedAtMs:fetchedAt,accountUuid:account,utilization:{
+    five_hour:{utilization:Math.round(five),utilization_precise:five,resets_at:new Date((seconds+7200)*1000).toISOString()},
+    seven_day:{utilization:Math.round(seven),utilization_precise:seven,resets_at:new Date((seconds+3*86400)*1000).toISOString()},
+    seven_day_opus:null}}});
+
+test('the cached usage keeps only the two windows, their resets and the fetch time', () => {
+  assert.deepEqual(cleanUsageCache(cachedConfig({five:47.4,fetchedAt:now-60000}),now),{fetchedAt:now-60000,rate_limits:{
+    five_hour:{used_percentage:47.4,resets_at:seconds+7200},seven_day:{used_percentage:15,resets_at:seconds+3*86400}}});
+  assert.equal(cleanUsageCache(cachedConfig({account:'other-account'}),now),null);
+  assert.equal(cleanUsageCache(cachedConfig({fetchedAt:now+3600000}),now),null);
+  assert.equal(cleanUsageCache({},now),null);
+  assert.equal(claudeConfigFile({HOME:'/synthetic/home'}),path.join('/synthetic/home','.claude.json'));
+  assert.equal(claudeConfigFile({HOME:'/synthetic/home',CLAUDE_CONFIG_DIR:'/synthetic/config'}),path.join('/synthetic/config','.claude.json'));
+});
+
+// Dec 20: the usage command printed Claude Code's cached 38% at 21:42 and Observatory published it as read at 21:42,
+// while the account was at 47%. The printed number is as old as the cache, and a newer cache read wins.
+test('reproduces the 5-hour reading published as new while it was an old cached copy', async t => {
+  const runtime=await folder(t);
+  const fetched=now-50*60000;
+  const printed={status:'read',usage:{rate_limits:{five_hour:{used_percentage:38,resets_at:seconds+7200},seven_day:{used_percentage:15,resets_at:seconds+3*86400}},notReported:[],models:[]}};
+  const old=await readClaudeLimits(runtime,{now,enabled:true,readUsage:async()=>printed,readCache:async()=>cleanUsageCache(cachedConfig({fetchedAt:fetched}),now)});
+  assert.equal(old.status,'stale');
+  assert.equal(old.checkedAt,new Date(fetched).toISOString());
+  // A minute later another Claude Code process fetched 47% while the command was still printing the old copy.
+  const later=now+60000;
+  const fresh=await readClaudeLimits(runtime,{now:later,enabled:true,readUsage:async()=>printed,
+    readCache:async()=>cleanUsageCache(cachedConfig({five:47,fetchedAt:later+2000}),later)});
+  assert.equal(fresh.status,'ok');
+  assert.equal(fresh.windows.find(window=>window.window==='five_hour').remainingPercent,53);
+  // Read just now, then: never stamped later than the read that found it.
+  assert.equal(fresh.checkedAt,new Date(later).toISOString());
+});
+
+test('a reading taken earlier never replaces a later one, and a command that fails still gets the cached copy', async t => {
+  const runtime=await folder(t);
+  await recordClaudeLimits(runtime,input(47,16),now,now);
+  const merged=await recordClaudeLimits(runtime,input(38,15),now,now-10*60000);
+  assert.equal(merged.windows.five_hour.usedPercentage,47);
+  const source=await readClaudeLimits(runtime,{now:now+60000,enabled:true,readUsage:async()=>({status:'timed-out',usage:null}),
+    readCache:async()=>cleanUsageCache(cachedConfig({five:52,seven:17,fetchedAt:now+30000}),now+60000)});
+  assert.equal(source.windows.find(window=>window.window==='five_hour').remainingPercent,48);
+  assert.equal(source.usageCommand,'timed-out');
+});
+
+test('an older reading neither drops nor brings back a window a newer read left out, and keeps the newer list', () => {
+  const at=offset=>now+offset*60000;
+  const reading=(offset,{five=true,notReported,models}={})=>{
+    const raw=input();
+    if(!five)delete raw.rate_limits.five_hour;
+    return extractClaudeLimits({...raw,...(notReported?{notReported}:{}),...(models?{models}:{})},at(offset),at(offset));
+  };
+  // A newer read left the 5-hour window out; an older reading of it arrives later and must not bring it back.
+  const newer=reading(10,{five:false,notReported:['five_hour']});
+  const older=reading(0);
+  const merged=mergeClaudeLimits(newer,older,at(11));
+  assert.equal(merged.windows.five_hour,undefined);
+  assert.deepEqual(merged.notReported,{names:['five_hour'],observedAt:at(10)/1000});
+  // An older read that left it out does not drop a newer reading of it.
+  const kept=mergeClaudeLimits(reading(10),reading(0,{five:false,notReported:['five_hour']}),at(11));
+  assert.equal(kept.windows.five_hour.observedAt,at(10)/1000);
+  assert.deepEqual(kept.notReported?.names ?? [],[]);
+  // Model lines are replaced only by a read at least as new.
+  const model=(offset,used)=>[{name:'Fable',used_percentage:used,resets_at:seconds+3*86400,observedAt:at(offset)/1000}];
+  const withModels=reading(10,{models:model(10,60)});
+  assert.equal(mergeClaudeLimits(withModels,reading(0,{models:model(0,40)}),at(11)).models[0].usedPercentage,60);
+  assert.equal(mergeClaudeLimits(withModels,reading(12,{models:model(12,70)}),at(13)).models[0].usedPercentage,70);
+});
+
+test('the cached copy is refused for another account or when signed out, and a relative config folder names no file', () => {
+  const signedOut=cachedConfig();
+  delete signedOut.oauthAccount;
+  assert.equal(cleanUsageCache(signedOut,now),null);
+  const unnamed=cachedConfig();
+  delete unnamed.cachedUsageUtilization.accountUuid;
+  assert.notEqual(cleanUsageCache(unnamed,now),null);
+  assert.equal(claudeConfigFile({HOME:'/synthetic/home',CLAUDE_CONFIG_DIR:'relative/config'}),null);
+  assert.equal(claudeConfigFile({HOME:'/synthetic/home',CLAUDE_CONFIG_DIR:''}),path.join('/synthetic/home','.claude.json'));
+});
+
+test('the command reading is dated by the copy it printed, before or after the command ran', async t => {
+  const runtime=await folder(t);
+  const printed={status:'read',usage:{rate_limits:{five_hour:{used_percentage:38,resets_at:seconds+7200},seven_day:{used_percentage:15,resets_at:seconds+3*86400}},notReported:[],models:[]}};
+  // Before the command the copy said 38% (fetched long ago); it printed that, then another process fetched 47%.
+  const copies=[cleanUsageCache(cachedConfig({fetchedAt:now-50*60000}),now),cleanUsageCache(cachedConfig({five:47,fetchedAt:now}),now)];
+  const source=await readClaudeLimits(runtime,{now,enabled:true,readUsage:async()=>printed,readCache:async()=>copies.shift()});
+  assert.equal(source.windows.find(window=>window.window==='five_hour').remainingPercent,53);
+  const stored=JSON.parse(await readFile(path.join(runtime,'claude-limits','limits.json'),'utf8'));
+  assert.equal(stored.windows.five_hour.observedAt,seconds);
+});
+
+test('the Claude Code config file is read whole and refused once over the limit', async t => {
+  const root=await folder(t);
+  const home=path.join(root,'home');
+  await mkdir(home);
+  await fs.writeFile(path.join(home,'.claude.json'),JSON.stringify({...cachedConfig({fetchedAt:now-1000}),padding:'x'.repeat(100000)}));
+  assert.equal((await readUsageCache({HOME:home},now)).fetchedAt,now-1000);
+  assert.equal(await readUsageCache({HOME:path.join(root,'missing')},now),null);
 });

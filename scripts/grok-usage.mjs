@@ -11,6 +11,7 @@ import {ENGINE_OFF_MS} from '../lib/freshness.mjs';
 const CACHE_FOLDER='sand-client-persistence';
 const WEEKLY_SLICE='.weekly-usage.cache';
 const WEEK_MINUTES=7*24*60;
+const READING_VERSIONS=new Set([2,3]);
 const MAX_CACHE_BYTES=65536;
 const MAX_LOG_BYTES=4*1024*1024;
 const LOG_DAYS=14;
@@ -41,7 +42,8 @@ const plan=value=>{
 /** One cached weekly reading, cleaned to what the dashboard shows, or null when it is not one. */
 export function cleanWeeklyUsage(raw) {
   const value=raw?.value;
-  if(raw?.schemaVersion!==2 || value?.kind!=='present')return null;
+  // Version 3 (Dec 2026) adds the selected team beside the same reading.
+  if(!READING_VERSIONS.has(raw?.schemaVersion) || value?.kind!=='present')return null;
   const usage=value.reading?.usage,readAt=value.reading?.readAtMs;
   if(!usage || !finite(readAt) || readAt<=0 || readAt>=8640000000000)return null;
   const checkedAt=new Date(readAt).toISOString();

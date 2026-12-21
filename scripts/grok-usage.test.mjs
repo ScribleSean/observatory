@@ -27,6 +27,14 @@ async function appFolder(files) {
   return root;
 }
 
+// Dec 20: the Grok Bot app moved its cache to version 3 and the panel said No limit data.
+test('a version 3 cached reading still gives the weekly window', () => {
+  const reading=cleanWeeklyUsage({...weekly({}),schemaVersion:3,value:{...weekly({}).value,selectedTeamId:null}});
+  assert.equal(reading.windows.length,1);
+  assert.equal(reading.windows[0].remainingPercent,53.9);
+  assert.equal(cleanWeeklyUsage({...weekly({}),schemaVersion:4}),null);
+});
+
 test('slice names decode from base32', () => {
   assert.equal(sliceName(base32('sand.client.slice.account.x.weekly-usage.cache')+'.blob'),'sand.client.slice.account.x.weekly-usage.cache');
   assert.equal(sliceName('not base32!.blob'),null);

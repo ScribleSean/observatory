@@ -25,8 +25,10 @@ function cleanWindow(raw,observedAt) {
   return {usedPercentage:Math.round(used*10)/10,resetsAt:Math.round(resets)};
 }
 
-export function extractClaudeLimits(input,now=Date.now()) {
-  const observedAt=Math.floor(now/1000);
+// observed: when the numbers were read from Claude's servers, which is earlier than now when they came from Claude
+// Code's own cache.
+export function extractClaudeLimits(input,now=Date.now(),observed=now) {
+  const observedAt=Math.floor(Math.min(observed,now)/1000);
   if(!isObject(input))return null;
   const record={observedAt,windows:{}};
   for(const name of Object.keys(windows)) {
@@ -88,20 +90,29 @@ export function mergeClaudeLimits(previous,next,now=Date.now()) {
   if(!next)return saved;
   if(!saved)return next;
   const merged={observedAt:Math.max(saved.observedAt,next.observedAt),windows:{}};
+  // The newer of the two lists of windows a read left out. A tie goes to the incoming read.
+  const absent=[saved.notReported,next.notReported].filter(Boolean).sort((a,b)=>a.observedAt-b.observedAt).at(-1) ?? null;
   for(const name of Object.keys(windows)) {
-    // A read that leaves a window out ends the earlier reading of it.
-    if(next.notReported?.names.includes(name))continue;
     const before=saved.windows[name],after=next.windows[name];
-    if(!before || !after) {if(before || after)merged.windows[name]=before ?? after;continue;}
-    const samePeriod=Math.abs(before.resetsAt-after.resetsAt)<=120;
-    const late=samePeriod && before.usedPercentage>after.usedPercentage && before.usedPercentage-after.usedPercentage<ALLOWANCE_CHANGE_POINTS;
-    // Rounding keeps the higher value, but the window was read just now, so the reading is as new as the later one.
-    merged.windows[name]=late ? {...after,usedPercentage:before.usedPercentage} : after;
+    let kept;
+    if(!before || !after)kept=before ?? after;
+    // A reading taken earlier than the saved one never replaces it, however late it arrives.
+    else if(after.observedAt<before.observedAt)kept=before;
+    else {
+      const samePeriod=Math.abs(before.resetsAt-after.resetsAt)<=120;
+      const late=samePeriod && before.usedPercentage>after.usedPercentage && before.usedPercentage-after.usedPercentage<ALLOWANCE_CHANGE_POINTS;
+      // Rounding keeps the higher value, but the window was read just now, so the reading is as new as the later one.
+      kept=late ? {...after,usedPercentage:before.usedPercentage} : after;
+    }
+    // A read that left the window out ends every reading of it taken no later than that read.
+    if(kept && !(absent?.names.includes(name) && absent.observedAt>=kept.observedAt))merged.windows[name]=kept;
   }
-  const missing=next.notReported ?? (saved.notReported && {...saved.notReported,names:saved.notReported.names.filter(name=>!next.windows[name])});
-  if(missing)merged.notReported=missing;
-  // Each read lists every model line it saw, so a read replaces the earlier list. An older read with no list keeps it.
-  const models=Array.isArray(next.models)?next.models:saved.models;
+  // The list keeps only the names no later reading has found.
+  if(absent)merged.notReported={...absent,names:absent.names.filter(name=>!merged.windows[name])};
+  // Each read lists every model line it saw, so a read at least as new replaces the earlier list. An older read, or
+  // one with no list, keeps it.
+  const modelsAt=saved.models?.length?Math.max(...saved.models.map(model=>model.observedAt)):-Infinity;
+  const models=Array.isArray(next.models) && next.observedAt>=modelsAt?next.models:saved.models;
   if(models?.length)merged.models=models;
   return merged;
 }
@@ -116,14 +127,15 @@ async function plainText(file,limit) {
     handle=await open(file,constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     const info=await handle.stat();
     if(!info.isFile() || info.nlink>1 || info.size>limit || info.dev!==before.dev || info.ino!==before.ino)throw Error('Unsafe Claude limits file');
-    const buffer=Buffer.alloc(limit+1);
+    // One byte past the size it should have, to see a file that grew while it was read.
+    const buffer=Buffer.alloc(Math.min(info.size,limit)+1);
     let size=0;
     while(size<buffer.length) {
       const {bytesRead}=await handle.read(buffer,size,buffer.length-size,null);
       if(!bytesRead)break;
       size+=bytesRead;
     }
-    if(size>limit)throw Error('Unsafe Claude limits file');
+    if(size>limit || size>info.size)throw Error('Unsafe Claude limits file');
     return buffer.toString('utf8',0,size);
   } finally {await handle?.close().catch(()=>{});}
 }
@@ -149,8 +161,8 @@ export async function writeJsonAtomic(file,value) {
   finally {await unlink(temporary).catch(error=>{if(error.code!=='ENOENT')throw error;});}
 }
 
-export async function recordClaudeLimits(runtime,input,now=Date.now()) {
-  const next=extractClaudeLimits(input,now);
+export async function recordClaudeLimits(runtime,input,now=Date.now(),observed=now) {
+  const next=extractClaudeLimits(input,now,observed);
   if(!next)return null;
   const folder=await ensureClaudeLimitsFolder(runtime);
   const file=path.join(folder,CLAUDE_LIMITS_FILE);
@@ -182,17 +194,81 @@ export function claudeLimitsSource(stored,{enabled,now=Date.now()}={}) {
       remainingPercent:Math.round((100-window.usedPercentage)*10)/10,resetsAt:new Date(window.resetsAt*1000).toISOString()}))};
 }
 
-export async function readClaudeLimits(runtime,{now=Date.now(),readUsage=readClaudeUsage,enabled=false,environment}={}) {
+// Claude Code keeps the last plan usage it fetched in its global config file, with the time it fetched it, and its
+// /usage command prints that copy while it is fresh by Claude Code's own rule. Every Claude Code process refreshes
+// the same copy, so it is often newer than Observatory's last read. Only the two windows' numbers, their resets and
+// the fetch time leave this function; nothing else in the file is kept.
+export const CLAUDE_CONFIG_FILE='.claude.json';
+const MAX_CONFIG_BYTES=16*1024*1024;
+
+export function claudeConfigFile(environment=process.env) {
+  const folder=environment?.CLAUDE_CONFIG_DIR,home=environment?.HOME ?? environment?.USERPROFILE;
+  // Claude Code would read a relative folder against some working folder, so it names no file here.
+  if(typeof folder==='string' && folder!=='')return path.isAbsolute(folder)?path.join(folder,CLAUDE_CONFIG_FILE):null;
+  return typeof home==='string' && path.isAbsolute(home)?path.join(home,CLAUDE_CONFIG_FILE):null;
+}
+
+export function cleanUsageCache(config,now=Date.now()) {
+  const cache=isObject(config)?config.cachedUsageUtilization:null;
+  if(!isObject(cache) || !isObject(cache.utilization))return null;
+  const fetchedAt=cache.fetchedAtMs;
+  if(!Number.isSafeInteger(fetchedAt) || fetchedAt<=0 || fetchedAt>now+60000)return null;
+  // A copy kept for another account than the one signed in now is not this account's usage.
+  const account=isObject(config.oauthAccount)?config.oauthAccount.accountUuid:undefined;
+  // Signed out, there is no account for the copy to belong to.
+  if(typeof cache.accountUuid==='string' && cache.accountUuid!==account)return null;
+  const rate_limits={};
+  for(const name of Object.keys(windows)) {
+    const raw=cache.utilization[name];
+    if(!isObject(raw))continue;
+    const used=typeof raw.utilization_precise==='number'?raw.utilization_precise:raw.utilization;
+    const resets=typeof raw.resets_at==='string'?Date.parse(raw.resets_at):NaN;
+    if(typeof used==='number' && Number.isFinite(used) && Number.isFinite(resets))rate_limits[name]={used_percentage:used,resets_at:Math.round(resets/1000)};
+  }
+  return Object.keys(rate_limits).length?{fetchedAt,rate_limits}:null;
+}
+
+export async function readUsageCache(environment=process.env,now=Date.now()) {
+  const file=claudeConfigFile(environment);
+  if(!file)return null;
+  try {return cleanUsageCache(JSON.parse(await plainText(file,MAX_CONFIG_BYTES)),now);}
+  catch {return null;}
+}
+
+// The usage command printed the cached copy when every window it printed matches it, so its numbers are as old as
+// the copy, not as new as the command.
+function printedFromCache(usage,cache) {
+  if(!cache)return false;
+  const names=Object.keys(usage.rate_limits ?? {});
+  return names.length>0 && names.every(name=>{
+    const printed=usage.rate_limits[name],cached=cache.rate_limits[name];
+    return isObject(printed) && cached && Math.round(cached.used_percentage)===Math.round(printed.used_percentage) &&
+      Math.abs(cached.resets_at-printed.resets_at)<=120;
+  });
+}
+
+// readCache: Claude Code's cached copy of the usage (readUsageCache), or omitted to use the command alone.
+export async function readClaudeLimits(runtime,{now=Date.now(),readUsage=readClaudeUsage,readCache=null,enabled=false,environment}={}) {
   if(enabled!==true)return claudeLimitsSource(null,{enabled:false,now});
   let usageCommand='failed';
   try {
+    const copy=async()=>{try {return readCache?await readCache():null;} catch {return null;}};
+    // The copy before the command is the one it printed when it did not fetch; the copy after is the one it fetched.
+    const earlier=await copy();
     const result=await readUsage({cwd:path.join(runtime,CLAUDE_LIMITS_FOLDER),now,...(environment?{environment}:{})});
+    const cache=await copy() ?? earlier;
     if(isObject(result) && ['read','not-found','failed','timed-out','unrecognized','signed-out'].includes(result.status)) {
       if(result.status==='read') {
         usageCommand='unrecognized';
-        if(isObject(result.usage))usageCommand=await recordClaudeLimits(runtime,{rate_limits:result.usage.rate_limits,notReported:result.usage.notReported,models:result.usage.models},now)?'read':'unrecognized';
+        if(isObject(result.usage)) {
+          const printed=[cache,earlier].find(copy=>printedFromCache(result.usage,copy));
+          const observed=printed?printed.fetchedAt:now;
+          usageCommand=await recordClaudeLimits(runtime,{rate_limits:result.usage.rate_limits,notReported:result.usage.notReported,models:result.usage.models},now,observed)?'read':'unrecognized';
+        }
       } else if(result.usage===null)usageCommand=result.status;
     }
+    // A copy another Claude Code process fetched after the command's reading is the newest number there is.
+    if(cache && usageCommand!=='signed-out')await recordClaudeLimits(runtime,{rate_limits:cache.rate_limits},now,cache.fetchedAt).catch(()=>null);
   } catch {usageCommand='failed';}
   let stored=null;
   try {stored=await plainFile(path.join(folderOf(runtime),CLAUDE_LIMITS_FILE),4096);}catch{}

@@ -129,6 +129,7 @@ export const STRINGS = {
     "shortWeek": "week",
     "shortHours": "{value}h",
     "noLimitData": "No limit data",
+    "noLocalLimits": "{name} shares no limits locally",
     "offInSettings": "Off in settings",
     "notSetUp": "Not set up",
     "signedOut": "Signed out",
