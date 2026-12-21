@@ -12,6 +12,7 @@ import { sampleR2Combined } from '../lib/sample-r2.mjs';
 import { RANGE_UNITS } from '../lib/scope.mjs';
 import { SESSION_DAYS } from '../lib/r2-shape.mjs';
 import { combine } from '../lib/combine.mjs';
+import { buildOverview } from '../lib/view-r2.mjs';
 import { barPlots, ownSnapshot } from './helpers.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -130,6 +131,7 @@ test('an estimate says so on Limits and the Overview, beside an older live readi
       assert.match(meter(name), />estimated(, as of [^<]+)?<\/span>/, name);
       assert.ok(meter(name).includes(`From ${basis}`), name);
     }
+    assert.ok(!/read on/i.test(meter('Gemini 5 hour')),'an estimate was not read');
     assert.ok(!meter('Gemini weekly').includes('estimated') && meter('Gemini weekly').includes('as of'), 'the live window beside it keeps its own date');
     // The strip, the chart, the week's table and the points by device all carry the Claude weekly estimate.
     assert.match(markup, /61%<[^]*?estimated, /);
@@ -138,6 +140,15 @@ test('an estimate says so on Limits and the Overview, beside an older live readi
   }
   const vm = { total: num(3, '3', { unit: 'requests' }), days: [], weekly: { remaining: 90, resetsAt: null, checkedAt: null, resets: null, basis: '3 requests' } };
   assert.ok(html(createElement(GrokRequestsRow, { vm, label: 'This week' })).includes('weekly limit 10% used, estimated'));
+});
+
+test('a limit used up by estimate is flagged as an estimate', () => {
+  const at = ago => new Date(NOW - ago * HOUR).toISOString();
+  const flags = extra => buildOverview(combine([{ host: 'Mac', snapshot: ownSnapshot('Mac', NOW, value => ({ ...value, claudeLimits: { status: 'ok', provider: 'Claude Code', scope: 'account', checkedAt: at(0),
+    windows: [{ bucket: 'claude', window: 'seven_day', durationMinutes: 10080, remainingPercent: 0, resetsAt: at(-30), checkedAt: at(0), source: 'live', ...extra }] } })) }], { now: NOW }),
+  { devices: ['Mac'], range: { unit: 'week', anchor: '2026-11-18' }, sources: ['claude', 'codex', 'grok'] }, { now: NOW }).flags.map(flag => flag.text).filter(text => text.includes('used up'));
+  assert.deepEqual(flags({}).map(text => text.endsWith('limit is used up')), [true]);
+  assert.deepEqual(flags({ source: 'estimated', basis: '7 requests' }).map(text => text.endsWith('limit is used up, estimated')), [true]);
 });
 
 test('Limits shows the weekly limit once, with the computer it was read on, and splits it by device in points', () => {

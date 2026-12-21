@@ -289,6 +289,7 @@ export const STRINGS = {
     "flagNoneOnMain": "{name} made {commits} commits, none on main",
     "flagNoCommits": "{name} spent {spend} with no commits",
     "flagLimitSpent": "{name} {window} limit is used up",
+    "flagLimitSpentEstimated": "{name} {window} limit is used up, estimated",
     "readsClaude": "Claude Code sessions, tokens and limits",
     "readsCodex": "Codex sessions, tokens and limits",
     "readsGrok": "Grok requests and its weekly limit",

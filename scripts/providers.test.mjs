@@ -211,6 +211,8 @@ test('a 5-hour window whose logs cannot be counted is estimated from the average
   assert.deepEqual([next.remainingPercent,next.resetsAt,next.basis],[92.5,null,'the average pace before the last live reading']);
   assert.ok(make(now-H).remainingPercent<100,'at the reset itself it does not claim nothing was used');
   assert.equal(estimateWindow({id:'none',name:'Tool',def:five,last,measured:null,events:null,now}),null);
+  // An unused window read by a clock 30 seconds ahead is not hours of use.
+  assert.ok(make(now,{...reading(five,0,now,now+30000),resetsAt:null}).remainingPercent>=99.9);
 });
 
 test('the Grok request log is read as safely for an estimate as for its count',()=>withHome(async({home})=>{

@@ -87,8 +87,8 @@ function Row({ name, window, now, timeZone }: { name: string; window: LimitWindo
       </div>
       {basis}
       <div className="f">
-        <span>{state.gone !== null ? `${pct(100 * state.gone)} of the ${window.label === 'weekly' ? 'week' : 'window'} gone` : `Read on ${window.readOn ?? UNKNOWN}`}</span>
-        <span>{state.projected !== null ? `about ${pct(state.projected)} at the reset` : window.readOn ? `read on ${window.readOn} at ${clock(window.checkedAt, timeZone, now)}` : ''}</span>
+        <span>{state.gone !== null ? `${pct(100 * state.gone)} of the ${window.label === 'weekly' ? 'week' : 'window'} gone` : `${estimated ? 'Estimated' : 'Read'} on ${window.readOn ?? UNKNOWN}`}</span>
+        <span>{state.projected !== null ? `about ${pct(state.projected)} at the reset` : window.readOn ? `${estimated ? 'estimated' : 'read'} on ${window.readOn} at ${clock(window.checkedAt, timeZone, now)}` : ''}</span>
       </div>
     </div>
   );

@@ -299,7 +299,7 @@ test('a computer that is off and last heard from before this week began adds not
 });
 
 // A third computer whose ledger stops `weeks` weeks before the week the sample's own reading is in.
-function withOld(change=()=>{},{weeks=1,off=true,tools=['claude']}={}) {
+function withOld(change=()=>{},{weeks=1,off=true,tools=['claude'],drift=-HOUR}={}) {
   return feed(summary=>{
     const row=structuredClone(summary.week.ledger[0]);
     row.host='Linux';
@@ -307,7 +307,7 @@ function withOld(change=()=>{},{weeks=1,off=true,tools=['claude']}={}) {
     for(const tool of row.tools) {
       const reset=Date.parse(summary.week.windows.find(window=>window.engine===tool.limitEngine && window.durationMinutes===10080).resetsAt);
       for(const [index,key] of ['current','previous'].entries()) {
-        const part=tool.periods.find(entry=>entry.key===key),end=reset-(weeks+index)*7*24*HOUR-HOUR;
+        const part=tool.periods.find(entry=>entry.key===key),end=reset-(weeks+index)*7*24*HOUR+drift;
         Object.assign(part,{end:new Date(end).toISOString(),start:new Date(end-7*24*HOUR).toISOString()});
       }
     }
@@ -339,6 +339,32 @@ test('a computer out of reach since last week is named, and nothing is measured 
   const view=weekView(withOld(undefined,{off:false}),{now});
   assert.deepEqual([view.table.title,view.shipped.title],['Sessions by share of spend, without Linux','Shipped this week, without Linux']);
   assert.ok(view.running.rows.every(row=>row.rateText.endsWith(' est.')));
+});
+
+test('a computer is named as left out only where something it ran is left out',()=>{
+  const late=options=>withOld(undefined,{off:false,...options}),view=(summary,options)=>weekView(summary,{now,...options});
+  // Last week has its sessions, so nothing says they are missing.
+  const last=view(late(),{period:'previous'});
+  assert.ok(joined(late(),'previous').sessions.some(session=>session.host==='Linux'));
+  assert.ok(!last.table.title.includes('without') && !last.shipped.title.includes('without'));
+  // Heard from three weeks ago, it is missing from last week too.
+  assert.match(view(late({weeks:3}),{period:'previous'}).table.title,/, without Linux$/);
+  // It ran only Claude, so the Codex table is whole.
+  assert.equal(view(late(),{tool:'codex'}).table.title,'Sessions by share of the week');
+  assert.match(view(late(),{tool:'claude'}).table.title,/, without Linux$/);
+});
+
+test('a reset that moved a few minutes does not put an old computer in the wrong week',()=>{
+  const plain=joined(feed()).engines.get('claude').usd,before=joined(feed(),'previous').engines.get('claude').usd;
+  for(const drift of [-60000,60000]) {
+    const recent=withOld(undefined,{drift}),older=withOld(undefined,{weeks:2,drift});
+    assert.equal(joined(recent).engines.get('claude').usd,plain,'last week is not this week');
+    close(joined(recent,'previous').engines.get('claude').usd,before+usdOf(recent,'Linux','current'));
+    assert.equal(joined(older,'previous').engines.get('claude').usd,before,'two weeks ago is not last week');
+  }
+  // A guessed week ends when it was collected, so one collected a minute into this week is this week's.
+  const fresh=withOld(summary=>{for(const part of summary.week.ledger[2].tools[0].periods)part.windowKnown=false;},{drift:60000});
+  assert.ok(joined(fresh).sessions.some(session=>session.host==='Linux'));
 });
 
 test('last week takes the period an old computer has for that week, and nothing older',()=>{
