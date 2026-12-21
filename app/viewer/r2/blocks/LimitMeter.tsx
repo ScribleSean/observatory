@@ -103,14 +103,14 @@ function Row({ name, window, now, timeZone, unread }: { name: string; window: Li
   );
 }
 
-/** Every window of one engine, or only `windowId`. A limit that was never read says what to do about it. */
+/** Every window of one engine, or only `windowId`. One with no window says why, and what to do about a limit never read. */
 export function LimitMeter({ engine, windowId = null, now, timeZone }: { engine: Engine; windowId?: string | null; now: number; timeZone: string }) {
   const windows = engine.windows.filter(window => windowId === null || window.windowId === windowId);
-  const next = windowId === null && !engine.signIn ? engine.next : null;
+  const line = windowId !== null ? null : engine.next ?? (windows.length ? null : engine.headline);
   return (
     <>
       {windows.map(window => <Row key={window.windowId} name={engine.name} window={window} now={now} timeZone={timeZone} unread={engine.unread} />)}
-      {next && <div className="lim">{!windows.length && <div className="h"><span>{engine.name}</span><b className="unk">{NOT_READ}</b></div>}<div className="f"><span>{next}</span></div></div>}
+      {line && <div className="lim">{!windows.length && <div className="h"><span>{engine.name}</span><b className="unk">{engine.off ? 'Off' : engine.unread ? NOT_READ : UNKNOWN}</b></div>}<div className="f"><span>{line}</span></div></div>}
     </>
   );
 }

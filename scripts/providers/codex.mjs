@@ -62,6 +62,6 @@ export const adapter={id:'codex',name:'Codex',setting:'codexLimits',
     const missing=source.status==='unavailable' && !source.windows?.length && await neverRead(config.dataFolder,'codex') &&
       !await resolveExecutable().then(()=>true,()=>false);
     if(missing && !await stat(folder).then(()=>true,()=>false))return {...source,status:'not-connected',windows:[]};
-    return fillWindows(ctx,adapter,source,{expect:EXPECT,onlySeen:true,next:missing?'Install Codex to read this limit':null,events:since=>requestTimes({folders:[sessions],name:/\.jsonl$/,
+    return fillWindows(ctx,adapter,source,{expect:EXPECT,onlySeen:true,next:missing?'Install Codex to read this limit':null,canRead:!missing,events:since=>requestTimes({folders:[sessions],name:/\.jsonl$/,
       line:'"user_message"',request:row=>row.type==='event_msg' && row.payload?.type==='user_message',time:'timestamp',since})});
   }};

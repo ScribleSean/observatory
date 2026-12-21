@@ -25,12 +25,12 @@ export const weeklyUsed = (weekly: { remaining: number | null; basis?: string })
 
 /** "weekly limit 36% used", or why it has no number: never read, not reported, or read before and Unknown now. */
 export const weeklyLine = (vm: GrokRequestsVM) => `weekly limit ${vm.weekly && vm.weekly.remaining !== null ? weeklyUsed(vm.weekly)
-  : (vm.absent ? NOT_REPORTED : vm.unread || vm.counted ? NOT_READ : '').toLowerCase() || UNKNOWN}`;
+  : (vm.off ? 'Off' : vm.absent ? NOT_REPORTED : vm.unread ? NOT_READ : '').toLowerCase() || UNKNOWN}`;
 
 /** "36% used · Resets Sat 10 AM" with the stored reset label, or the count or words that stand in for it. */
-export function weeklyText({ weekly, counted, unread, absent }: GrokRequestsVM, timeZone: string, now: number) {
+export function weeklyText({ weekly, counted, unread, absent, off }: GrokRequestsVM, timeZone: string, now: number) {
   if (!weekly && counted) return counted;
-  if (!weekly || weekly.remaining === null) return absent ? NOT_REPORTED : unread ? NOT_READ : `${UNKNOWN}, no current reading`;
+  if (!weekly || weekly.remaining === null) return off ? 'Off' : absent ? NOT_REPORTED : unread ? NOT_READ : `${UNKNOWN}, no current reading`;
   const resets = weekly.resets ?? (weekly.resetsAt ? `Resets ${dayClock(weekly.resetsAt, timeZone, now)}` : null);
   return `${weeklyUsed(weekly)}${resets ? ` · ${resets}` : ''}`;
 }

@@ -19,5 +19,5 @@ export const adapter={id:'claude',name:'Claude',setting:'claudeLimits',
       line:'"assistant"',request:row=>row.type==='assistant',time:'timestamp',since});
     const missing=source.usageCommand==='not-found';
     if(missing && !source.windows.length && await neverRead(config.dataFolder,'claude') && await events(ctx.now).catch(()=>null)===null)return {...source,status:'not-connected'};
-    return fillWindows(ctx,adapter,source,{expect:EXPECT,next:missing?'Install Claude Code to read this limit':null,events});
+    return fillWindows(ctx,adapter,source,{expect:EXPECT,next:missing?'Install Claude Code to read this limit':null,canRead:!missing,events});
   }};

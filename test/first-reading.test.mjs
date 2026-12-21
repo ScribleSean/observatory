@@ -118,7 +118,7 @@ test('the panel, the tray, the agent status and the text show the count with no 
 });
 
 test('the dashboard gets the count as a count',()=>{
-  const combined=join(snap('Mac',{claudeLimits:out,grokLimits:{status:'unavailable',provider:'Grok',windows:[],counts:[countRow('weekly',10080,9,'grok')],next:'Open Grok Bot once to read this limit'}}));
+  const combined=join(snap('Mac',{claudeLimits:out,grokLimits:{status:'unavailable',provider:'Grok',windows:[],unread:true,counts:[countRow('weekly',10080,9,'grok')],next:'Open Grok Bot once to read this limit'}}));
   const vm=buildLimits(combined,{devices:['Mac'],range:{unit:'week',anchor:'2026-11-17'},sources:['claude','codex','grok']},{now}),engine=vm.engines.find(row=>row.engine==='claude');
   assert.deepEqual(engine.windows.map(window=>[window.state,window.remaining,window.count.text]),[['count',null,'37 requests'],['count',null,'212 requests']]);
   assert.match(engine.windows[0].count.note,/^on .+, limit not read yet$/);
@@ -276,7 +276,7 @@ test('a limit that was read before and then lost is not called unread, on this c
   assert.match(shownOn(dated).headline.used,/^60% of the week used, as of /);
   const lost={status:'unavailable',provider:'Claude Code',scope:'account',windows:[]};
   // A computer that could not be read may have a reading, so nothing is claimed for it.
-  const away=combine([{host:'Mac',snapshot:snap('Mac',{claudeLimits:never('Claude Code','unavailable')})},{host:'Windows',error:'offline'}],{now});
+  const away=combine([snap('Mac',{claudeLimits:never('Claude Code','unavailable')}),{host:'Windows',error:'offline'}],{now});
   for(const combined of [away,join(snap('Mac',{claudeLimits:lost})),join(snap('Mac',{claudeLimits:never('Claude Code','unavailable')}),snap('Windows',{claudeLimits:lost})),
     join(snap('Mac',{claudeLimits:never('Claude Code','unavailable'),limitHistory:[{host:'Mac',status:'ok',checkedAt:iso(now),points:[{p:'claude',w:'seven_day',o:'Mac',t:iso(now-30*H),r:40,x:iso(now-H),d:10080}]}]}))]) {
     assert.equal(combined.view.claudeLimits.unread,undefined);
@@ -299,3 +299,92 @@ test('both apps leave out the headline bar and have words of their own before th
   assert.match(windows,/if \(!s\.Unread \|\| s\.Fraction\.HasValue\)\s*\{\s*var headBar/);
   for(const source of [mac,windows]) {assert.match(source,/"Not read yet"/);assert.match(source,/"No limit read yet"/);}
 });
+
+// The states several computers can be in, through every surface at once.
+const surfaces=combined=>{
+  const glance=shownOn(combined),status=agentStatus(combined,now);
+  const engines=buildLimits(combined,{devices:['Mac'],range:{unit:'week',anchor:'2026-11-17'},sources:['claude','codex','grok']},{now}).engines;
+  return {glance:[glance.headline.used,glance.icon.text,glance.icon.tip,glance.providers.find(row=>row.engine==='claude'),glance.limits.filter(row=>row.engine==='claude')],lines:combined.glance.lines.filter(line=>/^ {2}Claude/.test(line)),
+    status:[describe(status).split('\n').filter(line=>/^claude/i.test(line)),status.engines.claude.next,Object.values(status.engines.claude.windows).map(window=>window.count?.label)],dashboard:engines.filter(row=>row.engine==='claude').map(row=>[row.windows,row.next,row.unread])};
+};
+const lostCount=(count=5)=>({status:'unavailable',provider:'Claude Code',scope:'account',windows:[],counts:[{...countRow('five_hour',300,count),seen:true}]});
+const trying=count=>never('Claude Code','unavailable',{next:'No reading yet, trying again',...(count?{counts:[countRow('five_hour',300,count)]}:{})});
+const point=(p,w,d)=>({limitHistory:[{host:'Mac',status:'ok',checkedAt:iso(now),points:[{p,w,o:'Mac',t:iso(now-3*H),r:40,x:iso(now-H),d}]}]});
+test('a limit any computer has read, or may have read, is never called unread on any surface',()=>{
+  const older={status:'unavailable',provider:'Claude Code',scope:'account',windows:[]};
+  const cases={
+    'one computer, in the history':[snap('Mac',{claudeLimits:trying(3),...point('claude','five_hour',300)})],
+    'one computer, read once then lost':[snap('Mac',{claudeLimits:lostCount()})],
+    'two up, the second read it':[snap('Mac',{claudeLimits:trying(3)}),snap('Windows',{claudeLimits:lostCount()})],
+    'two up, the first read it':[snap('Mac',{claudeLimits:lostCount()}),snap('Windows',{claudeLimits:trying(3)})],
+    'one on an older version':[snap('Mac',{claudeLimits:trying(3)}),snap('Windows',{claudeLimits:older})],
+    'one on an older version, no count':[snap('Mac',{claudeLimits:trying()}),snap('Windows',{claudeLimits:older})],
+    'one never received':[snap('Mac',{claudeLimits:trying(3)}),{host:'Windows',error:'offline'}],
+    'one never received, no count':[snap('Mac',{claudeLimits:trying()}),{host:'Windows',error:'offline'}],
+  };
+  for(const [name,devices] of Object.entries(cases)) {
+    const combined=join(...devices),said=words(surfaces(combined)).filter(text=>/not read yet|no limit read yet|trying again/i.test(text));
+    assert.deepEqual(said,[],name);
+    assert.deepEqual([combined.view.claudeLimits.unread,combined.view.claudeLimits.next,combined.glance.unread],[undefined,undefined,undefined],name);
+    if(!name.includes('no count'))assert.ok(words(surfaces(combined)).some(text=>/no current limit reading/.test(text)),name);
+  }
+  // Two that never read it say so on every surface, whether the second one is up or its last snapshot is old.
+  const old=snap('Windows',{claudeLimits:trying(4)});old.snapshot.collectedAt=iso(now-3*H);
+  for(const [second,text] of [[snap('Windows',{claudeLimits:trying(4)}),/^7 requests on 2 computers, limit not read yet/],[old,/^3 requests on this computer, limit not read yet/]]) {
+    const combined=join(snap('Mac',{claudeLimits:trying(3)}),second);
+    assert.equal(combined.glance.unread,true);
+    assert.deepEqual(says(Object.values(surfaces(combined))),[]);
+    assert.match(agentStatus(combined,now).engines.claude.windows.five_hour.count.label,text);
+  }
+});
+test('the advice is from the computer closest to a reading, in either order',()=>{
+  const both=(first,second)=>[[first,second],[second,first]];
+  const signedOut=never('Claude Code','needs-auth',{next:'Sign in to see this limit'});
+  const missing=never('Claude Code','unavailable',{canRead:false,next:'Install Claude Code to read this limit',counts:[countRow('five_hour',300,12)]});
+  for(const devices of [...both(snap('Mac',{claudeLimits:signedOut}),snap('Windows',{claudeLimits:missing})),...both(snap('Mac',{claudeLimits:signedOut}),snap('Windows',{claudeLimits:{...missing,next:undefined}}))]) {
+    const {claudeLimits}=join(...devices).view;
+    assert.deepEqual([claudeLimits.status,claudeLimits.observedOn,claudeLimits.next,claudeLimits.counts[0].count,'canRead' in claudeLimits],['needs-auth','Mac','Sign in to see this limit',12,false]);
+  }
+  const agy=never('Gemini','unavailable',{next:'Run agy once to check its sign-in'});
+  const windows=never('Gemini','unavailable',{canRead:false,next:'This limit is read on a Mac only',counts:[countRow('weekly',10080,8,'gemini')]});
+  for(const devices of both(snap('Mac',{providerLimits:{gemini:agy}}),snap('Windows',{providerLimits:{gemini:windows}}))) {
+    const source=join(...devices).view.providerLimits.gemini;
+    assert.deepEqual([source.observedOn,source.next,source.counts[0].hosts],['Mac','Run agy once to check its sign-in',['Windows']]);
+  }
+  // A computer whose snapshot is old does not speak for one that is up.
+  const old=snap('Windows',{claudeLimits:trying()});old.snapshot.collectedAt=iso(now-3*H);
+  for(const devices of both(old,snap('Mac',{claudeLimits:missing}))) {
+    const source=join(...devices).view.claudeLimits;
+    assert.deepEqual([source.observedOn,source.next],['Mac','Install Claude Code to read this limit']);
+  }
+});
+test('a limit turned off in the settings gives no advice, and with every limit off nothing waits for a reading',()=>{
+  const codex=never('Codex','unavailable',{next:'Install Codex to read this limit'});
+  const one=combine([snap('Mac',{claudeLimits:trying(),quota:codex})],{now,generatedBy:'Mac',engines:{codex:'off'}});
+  assert.deepEqual([one.view.quota.next,one.view.claudeLimits.next,one.glance.unread],[undefined,'No reading yet, trying again',true]);
+  const engine=buildLimits(one,{devices:['Mac'],range:{unit:'week',anchor:'2026-11-17'},sources:['claude','codex']},{now}).engines.find(row=>row.engine==='codex');
+  assert.deepEqual([engine.next,engine.off],[null,true]);
+  for(const options of [{sources:{claudeLimits:false,codexLimits:false,grokLimits:false}},{engines:{claude:'off',codex:'off',grok:'off'}}]) {
+    const combined=combine([snap('Mac',{claudeLimits:trying(),quota:codex,providerLimits:{gemini:{status:'off',provider:'Gemini',windows:[]}}})],{now,generatedBy:'Mac',...options}),glance=shownOn(combined);
+    assert.deepEqual([combined.glance.title,combined.glance.unread,glance.headline.used,glance.headline.unread,glance.icon.state,glance.icon.text],['Off',undefined,'Off',true,'off','Off']);
+    assert.deepEqual(words([glance.headline,glance.icon,glance.providers,glance.limits,combined.glance.title]).filter(text=>/not read yet|no limit read|unknown|trying/i.test(text)).filter(text=>text!==glance.headline.tone),[]);
+  }
+});
+test('only a provider the next run can try uses up a sooner try',()=>withHome(async({dataFolder})=>{
+  const config=testConfig(dataFolder),none={status:'unavailable',windows:[]};
+  const pair={providerLimits:{soon:none,later:{...none,nextAttemptAt:iso(now+2*60000)}}};
+  for(let time=0;time<MAX_TRIES;time++)assert.equal(await nextRetry(config,pair,{now}),iso(now+RETRY_MS));
+  // `later` was never tried, so it has every one of its tries left.
+  for(let time=0;time<MAX_TRIES;time++)assert.equal(await nextRetry(config,pair,{now}),iso(now+2*60000));
+  assert.equal(await nextRetry(config,pair,{now}),null);
+}));
+test('a provider this computer cannot read live is not tried again sooner',()=>withHome(async({home,context})=>{
+  const requestLog=path.join(home,'requests.jsonl');
+  await writeFile(requestLog,`${JSON.stringify({at:iso(now-H)})}\n`);
+  await mkdir(path.join(home,'.gemini','antigravity-cli','brain'),{recursive:true});
+  const ctx=context({platform:'windows',grok:{requestLog}});
+  const data={grokLimits:await grok.read(ctx),providerLimits:{gemini:await gemini.read(ctx)}};
+  assert.deepEqual([data.grokLimits.canRead,data.providerLimits.gemini.canRead],[false,false]);
+  assert.equal(await nextRetry(ctx.config,data,{now}),null);
+  assert.equal(await nextRetry(ctx.config,{grokLimits:{status:'ok',windows:[],notReported:['weekly']}},{now}),null,'the app said there is no such limit');
+}));

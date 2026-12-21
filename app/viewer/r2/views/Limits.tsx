@@ -139,7 +139,7 @@ export function LimitsBody({ vm, grok, readings, byDevice, now, timeZone }: Limi
   const lastWeek = grok?.days.slice(-7) ?? [];
   const grokWeek = lastWeek.some(day => day.value === null) ? null : lastWeek.reduce((sum, day) => sum + day.value!, 0);
   // Nothing on this page that rests on a Claude limit is Unknown while that limit was never read.
-  const none = claude?.unread ? NOT_READ : UNKNOWN, first = claude?.next ?? (claude?.unread ? 'not set up' : null);
+  const none = claude?.off ? 'Off' : claude?.unread ? NOT_READ : UNKNOWN, first = claude?.next ?? (claude?.off ? 'turned off in settings' : claude?.unread ? 'not set up' : null);
   const cells: Cell[] = [
     week?.count ? countCell('Claude Code weekly limit', week.count) : state && state.used !== null
       ? { label: 'Claude Code weekly limit', value: pct(state.used), unit: 'used', accent: state.used >= 100 && !weekly?.asOf,
@@ -218,7 +218,7 @@ export function LimitsBody({ vm, grok, readings, byDevice, now, timeZone }: Limi
         : <Block title="Claude Code 5 hour"><Empty title={none} line={fiveHour?.checkedAt ? `The app did not report this window in the ${clock(fiveHour.checkedAt, timeZone, now)} read. It shows here when it does.` : claude.next && !claude.signIn ? `${claude.next}.` : 'The app has not reported this window. It shows here when it does.'} /></Block>)}
       {codex && (
         <Block title={`Codex${codex.plan ? `, ${codex.plan} plan` : ''}`}>
-          {codex.windows.length || codex.next ? <LimitMeter engine={codex} now={now} timeZone={timeZone} /> : <Empty title={codex.unread ? NOT_READ : UNKNOWN} line="Codex has not reported a limit yet." />}
+          {codex.windows.length || codex.next ? <LimitMeter engine={codex} now={now} timeZone={timeZone} /> : <Empty title={codex.off ? 'Off' : codex.unread ? NOT_READ : UNKNOWN} line="Codex has not reported a limit yet." />}
         </Block>
       )}
       {others.map(engine => <Block key={engine.engine} title={engine.name}><LimitMeter engine={engine} now={now} timeZone={timeZone} /></Block>)}

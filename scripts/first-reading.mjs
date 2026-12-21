@@ -65,6 +65,8 @@ export async function nextRetry(config,data,{now=Date.now()}={}) {
   const waiting=[];
   for(const [id,source] of Object.entries(sources)) {
     if(!['ok','stale','unavailable'].includes(source?.status) || (source.windows ?? []).some(window=>window.source!=='estimated'))continue;
+    // Nothing on this computer can read it, or the tool answered that there is no such limit.
+    if(source.canRead===false || source.notReported?.length)continue;
     const at=Math.max(now+RETRY_MS,Date.parse(source.nextAttemptAt) || 0);
     if(at<now+TICK_MS && await neverRead(config.dataFolder,id))waiting.push({id,at});
   }
@@ -74,6 +76,8 @@ export async function nextRetry(config,data,{now=Date.now()}={}) {
   try {tries=JSON.parse(await readFile(file,'utf8')) ?? {};} catch {}
   const due=waiting.filter(({id})=>!(tries[id]>=MAX_TRIES));
   if(!due.length)return null;
-  await writeJsonAtomic(file,{...tries,...Object.fromEntries(due.map(({id})=>[id,(tries[id] ?? 0)+1]))});
-  return new Date(Math.min(...due.map(({at})=>at))).toISOString();
+  // Only a provider the next run can try uses up a try.
+  const soonest=Math.min(...due.map(({at})=>at));
+  await writeJsonAtomic(file,{...tries,...Object.fromEntries(due.filter(({at})=>at<=soonest).map(({id})=>[id,(tries[id] ?? 0)+1]))});
+  return new Date(soonest).toISOString();
 }

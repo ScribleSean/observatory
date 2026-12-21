@@ -89,11 +89,12 @@ export async function saveReadings(dataFolder,id,windows) {
  * @param {any} ctx the adapter context (scripts/providers/index.mjs)
  * @param {{id:string, name:string}} adapter
  * @param {any} source what the adapter read live
- * @param {{expect:{bucket:string,window:string,durationMinutes:number}[], onlySeen?:boolean, next?:string|null, events:(since:number)=>Promise<number[]|null>}} options
+ * @param {{expect:{bucket:string,window:string,durationMinutes:number}[], onlySeen?:boolean, next?:string|null, canRead?:boolean, events:(since:number)=>Promise<number[]|null>}} options
  *   onlySeen: a plan can lack a window, so once any window has been read, only those are expected.
  *   next: what the user can do so the limit can be read, a short phrase that is true now. Shown until the first reading.
+ *   canRead: false when this computer has no way to read the limit live, so trying again soon cannot help.
  */
-export async function fillWindows(ctx,{id,name},source,{expect,onlySeen=false,next=null,events}) {
+export async function fillWindows(ctx,{id,name},source,{expect,onlySeen=false,next=null,canRead=true,events}) {
   if(['not-connected','unsupported'].includes(source.status))return source;
   const {now,config}=ctx;
   const saved=await loadReadings(config.dataFolder,id);
@@ -134,7 +135,7 @@ export async function fillWindows(ctx,{id,name},source,{expect,onlySeen=false,ne
   }
   const windows=[...kept.map(window=>({...window,source:'live'})),...made].sort((a,b)=>a.durationMinutes-b.durationMinutes);
   const advice=!unread || !wanted.length?null:signedOut?strings.counts.signIn:next ?? (windows.length || counts.length?null:strings.counts.trying);
-  source={...source,windows,...(unread?{unread:true}:{}),...(counts.length?{counts}:{}),...(advice?{next:advice}:{})};
+  source={...source,windows,...(unread?{unread:true}:{}),...(canRead?{}:{canRead}),...(counts.length?{counts}:{}),...(advice?{next:advice}:{})};
   if(!windows.length)return source;
   // The source is as new as its newest window, which is now for an estimate with nothing live beside it.
   const newest=Math.max(...(kept.length?kept:made).map(window=>ms(window.checkedAt)));

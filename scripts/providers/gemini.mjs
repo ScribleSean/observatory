@@ -77,7 +77,7 @@ export const adapter={id:'gemini',name:'Gemini',
     const events=since=>requestTimes({folders:brains,name:/^[^/]+\/\.system_generated\/logs\/transcript\.jsonl$/,
       line:'"PLANNER_RESPONSE"',request:row=>row.type==='PLANNER_RESPONSE',time:'created_at',since});
     const read=live || Object.keys(await loadReadings(config.dataFolder,'gemini')).length>0;
-    if(!read && await events(now).catch(()=>null)===null)return {status:'not-connected',windows:[]};
+    if(!read && !command && await events(now).catch(()=>null)===null)return {status:'not-connected',windows:[]};
     const next=config.platform!=='mac'?'This limit is read on a Mac only':command?'Run agy once to check its sign-in':'Set up the agy CLI to read this limit';
-    return fillWindows(ctx,adapter,live ?? {status:'unavailable',windows:[]},{expect:EXPECT,onlySeen:true,events,next});
+    return fillWindows(ctx,adapter,live ?? {status:'unavailable',windows:[]},{expect:EXPECT,onlySeen:true,events,next,canRead:command!==null});
   }};

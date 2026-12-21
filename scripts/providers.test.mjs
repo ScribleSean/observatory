@@ -71,10 +71,13 @@ test('Gemini reads its own windows from the usage command and leaves other model
 test('Gemini is not connected without its tool, counted before its first reading, live with it, and estimated from transcripts when the command fails',()=>withHome(async({home,context})=>{
   assert.equal((await gemini.read(context())).status,'not-connected');
   const cli=path.join(home,'.gemini','antigravity-cli'),logs=path.join(cli,'brain','one','.system_generated','logs'),command=path.join(home,'agy-test');
-  await mkdir(logs,{recursive:true});
+  // Installed and set up, with no session yet and a failed first read: that is not a tool that is missing.
   await mkdir(path.join(cli,'cache'),{recursive:true});
   await writeFile(path.join(cli,'cache','onboarding.json'),'{}');
   await writeFile(command,'',{mode:0o755});
+  const fresh=await gemini.read(context({platform:'mac',providers:{gemini:{path:command}}}),{run:async()=>({output:null,ending:'failed'})});
+  assert.deepEqual([fresh.status,fresh.unread,fresh.next,fresh.canRead],['unavailable',true,'Run agy once to check its sign-in',undefined]);
+  await mkdir(logs,{recursive:true});
   const line=(at,type='PLANNER_RESPONSE')=>JSON.stringify({type,created_at:iso(at),content:'private words'})+'\n';
   await writeFile(path.join(logs,'transcript.jsonl'),line(now-2*H)+line(now-H)+line(now-H,'USER_INPUT'));
   // Never read live: its own two windows are counted. The daily limit of the Gemini CLI is another product's.

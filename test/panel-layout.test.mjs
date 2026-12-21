@@ -103,7 +103,7 @@ const GLANCES = {
   // A new user: counts of use, and what to do about a limit that was never read.
   'nothing was read yet': { ...base, running: null, flag: null,
     headline: { engine: null, text: 'Claude is signed out.', tone: 'unknown', used: 'No limit read yet', resets: null, fraction: null, unread: true },
-    limits: [limit('claude', 'Claude weekly', '1212 requests', null, null, { asOf: 'on this computer, no current limit reading' }), limit('grok', 'Grok', 'Not read', null, null, { asOf: 'Open Grok Bot once to read this limit' })],
+    limits: [limit('claude', 'Claude weekly', '1212 requests', null, null, { asOf: 'on this computer, no current limit reading' }), limit('grok', 'Grok', 'Not read yet', null, null, { asOf: 'Open Grok Bot once to read this limit' })],
     providers: [
       { engine: 'claude', name: 'Claude', note: 'Install Claude Code to read this limit', binding: null, windows: [
         win('five_hour', '5-hour', '37 requests', null, null, false, { asOf: 'on this computer, limit not read yet' }), win('seven_day', 'Weekly', '1212 requests', null, null, false, { asOf: 'on this computer, no current limit reading' })] },

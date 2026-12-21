@@ -19,5 +19,5 @@ export const adapter={id:'grok',name:'Grok',setting:'grokLimits',
     // The app answered, and this account has no weekly limit.
     if(reading && !reading.windows.length)return {...source,notReported:['weekly']};
     return fillWindows(ctx,adapter,reading?.windows.length?{provider:'Grok',scope:'account',status:'stale',...reading,...(requests?{requests}:{})}:source,
-      {expect:EXPECT,next:found?'Open Grok Bot once to read this limit':'Set grok.appFolder to read this limit',events:async since=>requestLog?requestTimesIn(requestLog,since):null});
+      {expect:EXPECT,next:found?'Open Grok Bot once to read this limit':'Set grok.appFolder to read this limit',canRead:found,events:async since=>requestLog?requestTimesIn(requestLog,since):null});
   }};
