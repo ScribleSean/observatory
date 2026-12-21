@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs/promises';
 import {realpathSync} from 'node:fs';
+import {rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {BUSY_UNCHECKED_MS,busyEntry,parseProcessStarts,processAlive,processStarts,readBusyClaudeSessions,sameProcess} from './claude-busy.mjs';
@@ -64,7 +65,7 @@ test('the process list is read once and its names may hold spaces', async () => 
 
 test('the sessions folder gives the busy ids and nothing else', async t => {
   const root=realpathSync(await fs.mkdtemp(path.join(tmpdir(),'observatory-claude-busy-')));
-  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  t.after(()=>rm(root,{recursive:true,force:true}));
   assert.deepEqual(await readBusyClaudeSessions(root),new Set());
   const folder=path.join(root,'sessions');
   await fs.mkdir(folder);
@@ -85,7 +86,7 @@ test('the sessions folder gives the busy ids and nothing else', async t => {
 
 test('a sessions folder that is a link or a file is refused', {skip:process.platform==='win32' && 'Requires POSIX file link semantics'}, async t => {
   const root=realpathSync(await fs.mkdtemp(path.join(tmpdir(),'observatory-claude-busy-')));
-  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  t.after(()=>rm(root,{recursive:true,force:true}));
   const real=path.join(root,'real');
   await fs.mkdir(path.join(real,'sessions'),{recursive:true});
   await fs.writeFile(path.join(real,'sessions','201.json'),JSON.stringify(file(201,'busy',ids[0])));
