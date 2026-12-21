@@ -52,8 +52,10 @@ struct WindowRow: Identifiable, Equatable {
   let resets: String?
   let tone: String
   let asOf: String?
+  // What an estimated value is based on, for the tooltip and VoiceOver.
+  var basis: String? = nil
   let binding: Bool
-  var label: String { [window, percent == "Unknown" || percent == "Off" ? percent : "\(percent) used", resets.map { "resets \($0)" }, asOf, binding ? "runs out first" : nil].compactMap { $0 }.joined(separator: ", ") }
+  var label: String { [window, percent == "Unknown" || percent == "Off" ? percent : "\(percent) used", resets.map { "resets \($0)" }, asOf, basis, binding ? "runs out first" : nil].compactMap { $0 }.joined(separator: ", ") }
 }
 
 // Every provider, with each window it has, or one short phrase when Observatory reads no limit for it.
@@ -271,7 +273,7 @@ struct PanelState: Equatable {
       let windows = (row["windows"] as? [[String: Any]] ?? []).enumerated().map { index, window in
         WindowRow(id: "\(index)", window: window["window"] as? String ?? "Unknown", fraction: share(window["fraction"]),
                   percent: window["percent"] as? String ?? "Unknown", resets: window["resets"] as? String,
-                  tone: window["tone"] as? String ?? "muted", asOf: window["asOf"] as? String, binding: window["binding"] as? Bool == true)
+                  tone: window["tone"] as? String ?? "muted", asOf: window["asOf"] as? String, basis: window["basis"] as? String, binding: window["binding"] as? Bool == true)
       }
       return ProviderRow(id: id, name: name, note: row["note"] as? String, windows: windows)
     }
@@ -636,12 +638,7 @@ struct PanelView: View {
           ForEach(provider.windows) { window in
             GridRow(alignment: .center) {
               marker(window, provider.id, palette).accessibilityHidden(true)
-              VStack(alignment: .leading, spacing: 1) {
-                windowText(window.window, window).lineLimit(1).truncationMode(.tail).measured("window.\(provider.id).\(window.id).name")
-                if let asOf = window.asOf {
-                  Text(asOf).font(font(11.5)).foregroundStyle(palette.muted).lineLimit(1).truncationMode(.tail).measured("window.\(provider.id).\(window.id).asOf")
-                }
-              }
+              windowText(window.window, window).lineLimit(1).truncationMode(.tail).measured("window.\(provider.id).\(window.id).name")
               .frame(minWidth: 48, idealWidth: 84 * textScale, maxWidth: .infinity, alignment: .leading)
               .accessibilityElement(children: .ignore)
               .accessibilityLabel("\(provider.name) \(window.label)")
@@ -653,6 +650,16 @@ struct PanelView: View {
                 .gridColumnAlignment(.trailing).measured("window.\(provider.id).\(window.id).resets").accessibilityHidden(true)
             }
             .help("\(provider.name) \(window.label)")
+            // When a value was read, or that it is an estimate, on a line across the row, so it is never cut. The row
+            // above already says it to VoiceOver.
+            if let asOf = window.asOf {
+              GridRow {
+                Color.clear.frame(width: 7, height: 1)
+                Text(asOf).font(font(11.5)).foregroundStyle(palette.muted).lineLimit(1).fixedSize().measured("window.\(provider.id).\(window.id).asOf")
+                  .gridCellColumns(4)
+              }
+              .padding(.top, -5).accessibilityHidden(true)
+            }
           }
         }
       }

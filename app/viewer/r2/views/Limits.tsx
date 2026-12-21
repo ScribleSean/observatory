@@ -4,8 +4,8 @@ import type { Frame, GrokRequestsVM, LimitWindowVM, LimitsVM } from '../../../..
 import type { Scope } from '../../../../lib/scope.mjs';
 import { buildLimits, resolveBlock } from '../../../../lib/view-r2.mjs';
 import { limitHistorySeries } from '../../../../lib/view-limit-history.mjs';
-import { LimitMeter, NOT_REPORTED, windowNow, type Engine } from '../blocks/LimitMeter';
-import { GrokRequests } from '../blocks/GrokRequests';
+import { LimitMeter, NOT_REPORTED, labelled, windowNow, type Engine } from '../blocks/LimitMeter';
+import { GrokRequests, weeklyUsed } from '../blocks/GrokRequests';
 import { Block, BarList, Empty, StateView, Strip, Tail, UNKNOWN, addDays, clock, dateIn, dateSpan, dayClock, names, shortDate, span, weekday, type Cell, wholeTimes } from './parts';
 import './more.css';
 
@@ -66,9 +66,9 @@ export function tagTops(now: number, reset: number | null) {
 export function burnEnd(window: LimitWindowVM, now: number): { at: number | null; used: number | null; tag: string } {
   const used = windowNow(window, now).used;
   if (used === null) return { at: null, used: null, tag: 'now' };
-  if (!window.asOf) return { at: now, used, tag: 'now' };
+  if (!window.asOf) return { at: now, used, tag: window.basis === undefined ? 'now' : labelled(window, null) };
   const read = window.checkedAt ? Date.parse(window.checkedAt) : NaN;
-  return { at: Number.isFinite(read) && read <= now ? read : null, used, tag: window.asOf };
+  return { at: Number.isFinite(read) && read <= now ? read : null, used, tag: labelled(window, window.asOf) };
 }
 
 /**
@@ -126,20 +126,21 @@ export function LimitsBody({ vm, grok, readings, byDevice, now, timeZone }: Limi
   const claude = vm.engines.find(engine => engine.engine === 'claude');
   const codex = vm.engines.find(engine => engine.engine === 'codex');
   const weekly = weeklyOf(claude), fiveHour = fiveHourOf(claude);
-  if (!claude && !codex && !grok) return <StateView title="No limits are on" line="Turn on claudeLimits, codexLimits or grokLimits under sources in observatory.config.json. See Settings." />;
+  const others = vm.engines.filter(engine => !['claude', 'codex', 'grok'].includes(engine.engine));
+  if (!claude && !codex && !grok && !others.length) return <StateView title="No limits are on" line="Turn on claudeLimits, codexLimits or grokLimits under sources in observatory.config.json. See Settings." />;
   const state = weekly ? windowNow(weekly, now) : null;
   const past = weekly ? pastRows(weekly, timeZone) : [];
   const lastFour = past.slice(0, 4).filter(row => row.used !== null);
   const ranOut = lastFour.filter(row => row.ranOut);
   const five = fiveHour ? windowNow(fiveHour, now) : null;
-  const readOn = weekly?.readOn ? `read on ${weekly.readOn}` : null;
+  const readOn = weekly?.readOn ? `${weekly.basis === undefined ? 'read' : 'estimated'} on ${weekly.readOn}` : null;
   const lastWeek = grok?.days.slice(-7) ?? [];
   const grokWeek = lastWeek.some(day => day.value === null) ? null : lastWeek.reduce((sum, day) => sum + day.value!, 0);
   const cells: Cell[] = [
     state && state.used !== null
       ? { label: 'Claude Code weekly limit', value: pct(state.used), unit: 'used', accent: state.used >= 100 && !weekly?.asOf,
         // The stored reset label, never a countdown. An old reading says when it was read.
-        context: wholeTimes(weekly?.asOf ?? weekly?.forecastResets ?? (state.reset ? `Resets ${dayClock(state.reset, timeZone, now)}` : readOn ?? '')) }
+        context: wholeTimes(labelled(weekly, weekly?.asOf ?? weekly?.forecastResets ?? (state.reset ? `Resets ${dayClock(state.reset, timeZone, now)}` : readOn ?? ''))) }
       : { label: 'Claude Code weekly limit', value: claude ? UNKNOWN : 'Off', unknown: true, context: claude ? weekly?.checkedAt ? `not reported since ${shortDate(dateIn(Date.parse(weekly.checkedAt), timeZone))}` : 'no reading yet' : 'turned off in settings' },
     state && state.gone !== null && state.length
       ? { label: 'Week gone', value: pct(100 * state.gone), context: `${span(state.gone * state.length)} of 7d` }
@@ -153,11 +154,11 @@ export function LimitsBody({ vm, grok, readings, byDevice, now, timeZone }: Limi
     fiveHour?.state === 'absent'
       ? { label: 'Claude Code 5 hour', value: NOT_REPORTED, unknown: true, context: '' }
       : five && five.used !== null
-      ? { label: 'Claude Code 5 hour', value: pct(five.used), unit: 'used', context: wholeTimes(fiveHour?.asOf ?? fiveHour?.forecastResets ?? (five.reset ? `Resets ${dayClock(five.reset, timeZone, now)}` : '')) }
+      ? { label: 'Claude Code 5 hour', value: pct(five.used), unit: 'used', context: wholeTimes(labelled(fiveHour, fiveHour?.asOf ?? fiveHour?.forecastResets ?? (five.reset ? `Resets ${dayClock(five.reset, timeZone, now)}` : ''))) }
       : { label: 'Claude Code 5 hour', value: UNKNOWN, context: fiveHour?.checkedAt ? `not in the ${clock(fiveHour.checkedAt, timeZone, now)} read` : 'not reported by the app' },
     grok
       ? { label: 'Grok requests', value: grokWeek === null ? UNKNOWN : String(grokWeek), unit: 'last 7 days',
-        context: grok.weekly && grok.weekly.remaining !== null ? `weekly limit ${Math.round(100 - grok.weekly.remaining)}% used` : 'weekly limit Unknown' }
+        context: grok.weekly && grok.weekly.remaining !== null ? `weekly limit ${weeklyUsed(grok.weekly)}` : 'weekly limit Unknown' }
       : { label: 'Grok', value: 'Off', unknown: true, context: 'off, or no requests read' },
   ];
   const stale = byDevice.filter(device => device.points === null).map(device => device.name);
@@ -183,7 +184,7 @@ export function LimitsBody({ vm, grok, readings, byDevice, now, timeZone }: Limi
           {past.length === 0 ? <Empty title="No past weeks" line="A week shows here once its reset has passed." /> : (
             <div className="tw"><table><tbody>
               <tr><td className="name">{state?.reset && state.length ? dateSpan(dateIn(state.reset - state.length, timeZone), dateIn(state.reset - HOUR, timeZone)) : 'This week'}
-                <div className="sub">{weekly?.forecastText ? wholeTimes(weekly.forecastText) : UNKNOWN}</div></td>
+                <div className="sub">{weekly.basis !== undefined ? labelled(weekly, null) : weekly.forecastText ? wholeTimes(weekly.forecastText) : UNKNOWN}</div></td>
                 {/* zero-ok: meter width only, the cell beside it reads Unknown */}
                 <td style={{ width: '34%' }} aria-hidden="true"><div className="meter" style={{ margin: 0 }}><i style={{ width: `${state?.used ?? 0}%` }} /></div></td>
                 <td className="r strong">{state?.used === null || !state ? UNKNOWN : pct(state.used)}</td></tr>
@@ -200,7 +201,7 @@ export function LimitsBody({ vm, grok, readings, byDevice, now, timeZone }: Limi
       )}
       <Tail>
       {weekly && (
-        <Block title="This week by device" sub="points of the weekly limit"
+        <Block title="This week by device" sub={`points of the weekly limit${weekly.basis === undefined ? '' : `, ${labelled(weekly, null)}`}`}
           foot={stale.length ? <><span className="dot stale" />{names(stale)} could not be read for every day of this window</> : undefined}>
           <div className="bb">{pointsOk && state?.used !== null
             ? <BarList items={byDevice.map(device => ({ key: device.host, label: device.name, value: device.points }))} format={value => value === null ? UNKNOWN : value < 0.05 ? '0' : `${value.toFixed(1)} pts`} max={state?.used ?? 100} />
@@ -216,6 +217,7 @@ export function LimitsBody({ vm, grok, readings, byDevice, now, timeZone }: Limi
           {codex.windows.length ? <LimitMeter engine={codex} now={now} timeZone={timeZone} /> : <Empty title={UNKNOWN} line="Codex has not reported a limit yet." />}
         </Block>
       )}
+      {others.map(engine => <Block key={engine.engine} title={engine.name}><LimitMeter engine={engine} now={now} timeZone={timeZone} /></Block>)}
       </Tail>
     </div>
   );
@@ -250,7 +252,8 @@ export function weeklyReadings(view: object, now: number): Reading[] {
 export function Limits({ snapshot, scope, now }: { snapshot: { view: Record<string, unknown> & { timezone?: string }; devices?: { host: string; state?: string }[] }; scope: Scope; now: number }) {
   const vm = buildLimits(snapshot, scope, { now });
   const timeZone = (vm.frame as Frame).timeZone;
-  const grok = vm.engines.some(engine => engine.engine === 'grok') ? resolveBlock('GrokRequests', { scope: { range: { unit: 'month' } } }, snapshot, scope, { now }) as GrokRequestsVM | null : null;
+  // An account limit shows whatever the scope, so a week with no Grok requests yet still has its Grok limit.
+  const grok = vm.engines.some(engine => engine.engine === 'grok') ? resolveBlock('GrokRequests', { scope: { range: { unit: 'month' } } }, snapshot, { ...scope, sources: ['grok'] }, { now }) as GrokRequestsVM | null : null;
   const weekly = weeklyOf(vm.engines.find(engine => engine.engine === 'claude'));
   return <LimitsBody vm={vm} grok={grok} readings={weeklyReadings(snapshot.view, now)} byDevice={devicePoints(snapshot.view as never, weekly, now, timeZone, (snapshot.devices ?? []).filter(device => device.state === 'off').map(device => device.host))} now={now} timeZone={timeZone} />;
 }

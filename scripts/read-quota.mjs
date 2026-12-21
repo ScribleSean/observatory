@@ -1,4 +1,5 @@
 import { spawn } from '../lib/cycle-processes.mjs';
+import { toolEnvironment } from '../lib/tool-env.mjs';
 import { createHmac } from 'node:crypto';
 import {visibleQuotaBucket} from './quota-buckets.mjs';
 
@@ -93,7 +94,7 @@ async function withAccountClient(executable,action,{timeoutMs=15000,spawnProcess
   const launchFailure=error=>unavailable('unavailable',
     ['EACCES','EPERM'].includes(error?.code)?'launch-permission-denied':error?.code==='ENOENT'?'launch-not-found':'launch');
   let child;
-  try {child=spawnProcess(executable,['app-server'],{windowsHide:true,stdio:['pipe','pipe','ignore']});}
+  try {child=spawnProcess(executable,['app-server'],{windowsHide:true,stdio:['pipe','pipe','ignore'],env:toolEnvironment(null,{also:['CODEX_HOME']})});}
   catch(error) {throw launchFailure(error);}
   let buffer='',sequence=0,closed=false,failure=null;
   const pending=new Map();

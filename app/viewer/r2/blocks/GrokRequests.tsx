@@ -1,6 +1,7 @@
 // Grok requests per day and its weekly limit when a reading is cached. Requests are never added to
 // dollars or tokens. A day with no count read is drawn hollow and reads Unknown, never 0.
 import type { GrokRequestsVM } from '../../../../lib/view-r2.mjs';
+import { labelled } from './LimitMeter';
 import { BarPlot, UNKNOWN, dayClock, plural, weekday } from '../views/parts';
 import '../views/more.css';
 
@@ -15,11 +16,15 @@ function Spark({ days, tall = false }: { days: GrokRequestsVM['days']; tall?: bo
   );
 }
 
+/** "36% used", or "36% used, estimated". */
+export const weeklyUsed = (weekly: { remaining: number | null; basis?: string }) =>
+  `${Math.round(100 - weekly.remaining!)}% used${weekly.basis === undefined ? '' : `, ${labelled(weekly, null)}`}`;
+
 /** "36% used · Resets Sat 10 AM" with the stored reset label, or Unknown until the app caches a reading. */
 export function weeklyText(weekly: GrokRequestsVM['weekly'], timeZone: string, now: number) {
   if (!weekly || weekly.remaining === null) return 'Unknown until the app caches it';
   const resets = weekly.resets ?? (weekly.resetsAt ? `Resets ${dayClock(weekly.resetsAt, timeZone, now)}` : null);
-  return `${Math.round(100 - weekly.remaining)}% used${resets ? ` · ${resets}` : ''}`;
+  return `${weeklyUsed(weekly)}${resets ? ` · ${resets}` : ''}`;
 }
 
 /** The compact row in a limits block: the period's count, a bar per day and the weekly limit. */
@@ -30,7 +35,7 @@ export function GrokRequestsRow({ vm, label }: { vm: GrokRequestsVM; label: stri
       <div className="h"><span>Grok requests</span><span>{label}</span></div>
       <div className="h" style={{ marginTop: 2 }}>
         {total === null ? <b className="unk">{UNKNOWN}</b> : <b>{total.toLocaleString('en-US')}<small>{total === 1 ? 'request' : 'requests'}</small></b>}
-        <span>{total === null && vm.total.atLeast ? vm.total.atLeast.text : vm.weekly && vm.weekly.remaining !== null ? `weekly limit ${Math.round(100 - vm.weekly.remaining)}% used` : 'weekly limit Unknown'}</span>
+        <span>{total === null && vm.total.atLeast ? vm.total.atLeast.text : vm.weekly && vm.weekly.remaining !== null ? `weekly limit ${weeklyUsed(vm.weekly)}` : 'weekly limit Unknown'}</span>
       </div>
       <Spark days={vm.days} />
     </div>
@@ -57,6 +62,7 @@ export function GrokRequests({ vm, timeZone, today, now }: { vm: GrokRequestsVM;
           <span>{!yesterday || yesterday.value === null ? UNKNOWN : plural(yesterday.value, 'request')}</span>
           <span>Weekly limit</span>
           <span>{weeklyText(vm.weekly, timeZone, now)}</span>
+          {vm.weekly?.basis && <><span>Estimated from</span><span>{vm.weekly.basis}</span></>}
         </div>
       </div>
     </section>

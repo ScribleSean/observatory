@@ -110,7 +110,7 @@ export function countRequests(text,{now=Date.now(),timeZone}) {
   return [...counts].sort(([a],[b])=>a.localeCompare(b)).map(([date,count])=>({date,count}));
 }
 
-// The end of the log only: old lines are outside the two weeks anyway.
+// The end of the log only: old lines are outside the two weeks anyway. `whole` is false when some was left out.
 async function logTail(file) {
   const info=await lstat(file);
   if(!info.isFile())return null;
@@ -123,8 +123,22 @@ async function logTail(file) {
     const buffer=Buffer.alloc(length);
     const {bytesRead}=await handle.read(buffer,0,length,info.size-length);
     const text=buffer.subarray(0,bytesRead).toString('utf8');
-    return length<info.size?text.slice(text.indexOf('\n')+1):text;
+    return length<info.size?{text:text.slice(text.indexOf('\n')+1),whole:false}:{text,whole:true};
   } finally {await handle.close();}
+}
+
+/**
+ * The times of the requests since `since`, oldest first. Null when they cannot all be counted: a file that is not a
+ * plain log, one with lines but no times, or one whose read part starts after `since`.
+ */
+export async function requestTimesIn(file,since) {
+  const tail=await logTail(file);
+  if(tail===null)return null;
+  const lines=tail.text.split('\n').filter(line=>line.trim());
+  const times=lines.flatMap(line=>{try {const at=Date.parse(JSON.parse(line)?.at);return Number.isFinite(at)?[at]:[];} catch {return [];}}).sort((a,b)=>a-b);
+  if(!times.length && (lines.length || !tail.whole))return null;
+  if(!tail.whole && times[0]>since)return null;
+  return times.filter(at=>at>=since);
 }
 
 export async function readGrokUsage({appFolder=null,requestLog=null,now=Date.now(),timeZone}={}) {
@@ -134,7 +148,7 @@ export async function readGrokUsage({appFolder=null,requestLog=null,now=Date.now
   let days=null;
   if(requestLog) {
     // A log that is missing or unreadable gives no count, never a made-up zero.
-    try {const text=await logTail(requestLog);days=text===null?null:countRequests(text,{now,timeZone});}
+    try {const tail=await logTail(requestLog);days=tail===null?null:countRequests(tail.text,{now,timeZone});}
     catch {days=null;}
   }
   const requests=days?{requests:{timeZone,checkedAt:new Date(now).toISOString(),days}}:{};

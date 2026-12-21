@@ -90,16 +90,24 @@ const GLANCES = {
         win('model:fable', 'Fable weekly', '88%', 0.88, 'Fri 5 PM', false, { tone: 'low' })] },
       { engine: 'codex', name: 'Codex', note: null, binding: 'secondary', windows: [
         win('primary', '5-hour', 'Unknown', null, null, false, { tone: 'muted' }), win('secondary', 'Weekly', '19%', 0.19, 'Mon 6 PM', true, { tone: 'muted', asOf: 'as of Nov 18, 4:26 AM' })] },
-      { engine: 'grok', name: 'Grok', note: 'No limit data', binding: null, windows: [] },
-      { engine: 'gemini', name: 'Gemini', note: 'Gemini shares no limits locally', binding: null, windows: [] }] },
+      { engine: 'grok', name: 'Grok', note: null, binding: null, windows: [win('weekly', 'Weekly', '23%', 0.23, 'Tue 5:30 PM', false, { tone: 'muted', asOf: 'estimated', basis: '4 requests on this computer' })] },
+      { engine: 'gemini', name: 'Gemini', note: null, binding: 'weekly', windows: [
+        win('five_hour', '5-hour', '24%', 0.24, 'Wed 12:15 PM'), win('weekly', 'Weekly', '28%', 0.28, 'Sun 9 AM', true)] }] },
+  // A dated reading. The same words as a note, which is never cut, give the width they need (checked below).
+  'an old reading says when it was read, in full': { ...base, limits: [],
+    headline: { engine: 'claude', text: 'Claude has room', tone: 'room', used: '40% of the 5-hour limit used', resets: 'Resets Wed 11:45 AM', fraction: 0.4 },
+    providers: [
+      { engine: 'claude', name: 'Claude', note: null, binding: 'five_hour', windows: [win('five_hour', '5-hour', '100%', 1, 'Wed 11:45 AM', true), win('seven_day', 'Weekly', '45%', 0.45, 'Fri 5 PM')] },
+      { engine: 'grok', name: 'Grok', note: null, binding: 'weekly', windows: [win('weekly', 'Weekly', '23%', 0.23, 'Tue 5:30 PM', true, { tone: 'muted', asOf: 'as of Sun 10:21 PM' })] },
+      { engine: 'gemini', name: 'Gemini', note: 'as of Sun 10:21 PM', binding: null, windows: [] }] },
   'no provider has limit data': { ...base, running: null, flag: null,
     headline: { engine: null, text: 'Claude is signed out. Grok has 4 requests today.', tone: 'unknown', used: 'Used: Unknown', resets: null, fraction: null },
     limits: [],
     providers: [
       { engine: 'claude', name: 'Claude', note: 'Signed out', binding: null, windows: [] },
       { engine: 'codex', name: 'Codex', note: 'Off in settings', binding: null, windows: [] },
-      { engine: 'grok', name: 'Grok', note: 'No limit data  ·  4 requests today', binding: null, windows: [] },
-      { engine: 'gemini', name: 'Gemini', note: 'Gemini shares no limits locally', binding: null, windows: [] }] },
+      { engine: 'grok', name: 'Grok', note: 'No recent reading  ·  4 requests today', binding: null, windows: [] },
+      { engine: 'gemini', name: 'Gemini', note: 'Not set up', binding: null, windows: [] }] },
 };
 
 // The rule of PanelState.folded in Glance.swift: a row is left out of the list when it names a readout entry (its
@@ -148,6 +156,9 @@ test('no part of the panel is drawn over another or outside it, at any text size
           if (/\.(name|bar|value|asOf|label|foot)$|^(headline|used)$/.test(part) && !(box[2] > 0.5 && box[3] > 0.5)) problems.push(`${at}: ${part} has no size`);
           if (part.endsWith('.bar') && box[2] < 12) problems.push(`${at}: ${part} is ${box[2]} wide`);
         }
+        // The date is set at 11.5 points and a note at 12, so a date cut short is well under the note's width.
+        const dated = frames['window.grok.0.asOf'], full = frames['provider.gemini.note'];
+        if (mac && name.startsWith('an old reading') && !(dated?.[2] >= full[2] * 0.93)) problems.push(`${at}: the date is cut to ${dated?.[2]} of ${full[2]}`);
         const parts = Object.entries(frames);
         for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) {
           const [a, boxA] = parts[i], [b, boxB] = parts[j];

@@ -49,7 +49,25 @@ Set `"grokLimits": true` under `sources` and point `grok` at local files. Both p
 }
 ```
 
-`appFolder` gives the weekly limit the Grok Bot app last read. It counts as current until the app's own expiry, at most a day. `requestLog` is one JSON object per line with an ISO time in `at`. Only the count per day is kept. With a log and no limit, the tile shows today's requests and no percent.
+`appFolder` gives the weekly limit the Grok Bot app last read. Grok has one weekly limit and no 5-hour one. `requestLog` is one JSON object per line with an ISO time in `at`. Only the count per day is kept. When the app's reading is a day old or its week is over, the requests since then carry it forward as an estimate.
+
+## Gemini and other providers
+
+Gemini's 5-hour and weekly limits come from the installed Antigravity CLI (`agy usage`), which uses its own sign-in. It is read on a Mac where that tool is installed and set up. On Windows and Linux the limits are estimated from the tool's transcripts. `providers` holds the settings of each provider, by id. All are optional:
+
+```json
+"providers": { "gemini": { "limits": false, "plan": "pro", "path": "/absolute/path/to/agy" } }
+```
+
+- `limits`: `false` turns the provider off. Claude, Codex and Grok use their `sources` keys instead.
+- `plan`: the plan to measure an estimate against when the provider does not say which one you have.
+- `path`: the Antigravity CLI on a Mac, when Observatory does not find it.
+
+## Estimates
+
+A limit is read live from the provider's own tool when it can be. When it cannot, Observatory counts requests in that tool's local logs and marks the number "estimated". The count is scaled from the last live reading, or measured against the published limit in `scripts/plan-limits.mjs`. Requests made on another computer are not counted. An estimate does not lead the menu bar icon and is not forecast.
+
+Each provider is one file in `scripts/providers/`. The interface is described in `scripts/providers/index.mjs`.
 
 ## Networks with their own certificate authority
 

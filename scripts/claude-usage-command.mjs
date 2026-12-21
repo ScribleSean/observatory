@@ -59,6 +59,8 @@ export function parseClaudeUsage(envelope,now=Date.now()) {
   const rate_limits={},notReported=[];
   const result=envelope.result.replaceAll('\r\n','\n');
   const reading=(used,parts)=>{
+    // A window nobody has used yet has no reset: it starts with the next use.
+    if(used===0 && resetPart(parts)===undefined)return {used_percentage:0,resets_at:null};
     const resets=parseResetTime(resetPart(parts),now);
     return used>100 || resets===null || resets<=Math.floor(now/1000)?null:{used_percentage:used,resets_at:resets};
   };
@@ -117,7 +119,7 @@ function forceStop(child,platform) {
   } catch {}
 }
 
-function runBounded(executable,args,{cwd,timeoutMs,environment,platform}) {
+export function runBounded(executable,args,{cwd,timeoutMs,environment,platform}) {
   return new Promise(resolve=>{
     let output='',bytes=0,done=false,child;
     const finish=ending=>{
