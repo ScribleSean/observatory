@@ -154,11 +154,15 @@ test('a computer whose ledger could not be read, or a week that is only a guess,
   assert.deepEqual(rates.map(row=>[row.machine,row.rate]),[['Studio Mac','0.6%/h est.'],['Desk PC','0.4%/h'],['Studio Mac','0.3%/h est.']]);
 });
 
-test('a computer last heard from before this week began does not change the rates', () => {
+test('a computer last heard from before this week began does not change the rates when it is off, and makes them estimates when it is not', () => {
   const old=fixture();
   const row=ledgerRow('Linux','claude','claude',claudeWeek-7*24*H,500,[session('c1','Old work',true,9)],now-5*24*H);
   row.tools[0].periods[0].windowKnown=false;
   old.view.ledger.push(row);
+  const late=glanceView(old,{now,timeZone}).running;
+  assert.equal(late.summary,'4 sessions, about 1.4% per hour');
+  assert.deepEqual(late.sessions.map(entry=>entry.rate),['0.6%/h est.','0.4%/h','0.3%/h est.']);
+  old.devices.push({host:'Linux',name:'Lab',state:'off'});
   assert.deepEqual(glanceView(old,{now,timeZone}).running,glanceView(fixture(),{now,timeZone}).running);
 });
 

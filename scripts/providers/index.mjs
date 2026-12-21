@@ -20,7 +20,8 @@
 //   2. Estimated, by fillWindows (scripts/provider-estimate.mjs): requests counted in the tool's local logs, scaled
 //      from the last live reading or measured against the published limit (scripts/plan-limits.mjs).
 // A provider shows the windows it really has. A window its provider does not have is left out, never estimated.
-// Estimates never lead the menu bar icon, never enter the limit history and never steer the agent status.
+// An estimate is always labelled. It never outranks a live reading in the menu bar, never enters the limit history and
+// never steers the agent status.
 import {readdir} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import {fileURLToPath} from 'node:url';

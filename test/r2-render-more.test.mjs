@@ -11,7 +11,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { sampleR2Combined } from '../lib/sample-r2.mjs';
 import { RANGE_UNITS } from '../lib/scope.mjs';
 import { SESSION_DAYS } from '../lib/r2-shape.mjs';
-import { barPlots } from './helpers.mjs';
+import { combine } from '../lib/combine.mjs';
+import { barPlots, ownSnapshot } from './helpers.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const { createServer } = await import('vite');
@@ -24,6 +25,7 @@ const { Limits, LimitsBody, devicePoints } = await load('/app/viewer/r2/views/Li
 const { TokensBody } = await load('/app/viewer/r2/views/Tokens.tsx');
 const { ScreenTimeBody } = await load('/app/viewer/r2/views/ScreenTime.tsx');
 const { DriftBody, setupRows } = await load('/app/viewer/r2/views/Drift.tsx');
+const { GrokRequestsRow } = await load('/app/viewer/r2/blocks/GrokRequests.tsx');
 const { SettingsBody, firstLedgerDate, COLLECT_EVERY_MINUTES } = await load('/app/viewer/r2/views/Settings.tsx');
 const { dayColumns, Columns, PLOT, barHint, tapAction, drillUnit } = await load('/app/viewer/r2/views/parts.tsx');
 
@@ -109,6 +111,33 @@ test('Limits keeps the Grok limit in a week with no Grok requests yet', () => {
   const scope = { devices: ['Mac'], range: { unit: 'week', anchor: '2026-11-18' }, sources: ['claude'] };
   const markup = html(createElement(Limits, { snapshot: combined, scope, now: NOW }));
   assert.ok(markup.includes('Grok requests') && !markup.includes('off, or no requests read'));
+});
+
+test('an estimate says so on Limits and the Overview, beside an older live reading and once it is old itself', () => {
+  const at = ago => new Date(NOW - ago * HOUR).toISOString();
+  const row = (bucket, window, durationMinutes, used, extra) => ({ bucket, window, durationMinutes, remainingPercent: 100 - used, resetsAt: at(-30), checkedAt: at(0), source: 'live', ...extra });
+  const guess = basis => ({ source: 'estimated', basis });
+  const source = (provider, windows) => ({ status: 'stale', provider, scope: 'account', checkedAt: at(3), windows });
+  const snapshot = ownSnapshot('Mac', NOW, value => ({ ...value,
+    claudeLimits: source('Claude Code', [row('claude', 'five_hour', 300, 12, { ...guess('2 requests'), resetsAt: at(-2) }), row('claude', 'seven_day', 10080, 61, guess('7 requests'))]),
+    grokLimits: { ...source('Grok', [row('grok', 'weekly', 10080, 10, guess('3 requests'))]), requests: { timeZone: 'UTC', checkedAt: at(0), days: [{ date: '2026-11-17', count: 3 }] } },
+    providerLimits: { gemini: source('Gemini', [row('gemini', 'five_hour', 300, 14, { ...guess('5 requests'), resetsAt: at(-2) }), row('gemini', 'weekly', 10080, 28, { checkedAt: at(3) })]) } }));
+  const scope = { devices: ['Mac'], range: { unit: 'week', anchor: '2026-11-18' }, sources: ['claude', 'codex', 'grok'] };
+  for (const later of [0, 20 * 60000]) {
+    const markup = html(createElement(Limits, { snapshot: combine([{ host: 'Mac', snapshot }], { now: NOW }), scope, now: NOW + later })).replace(/<!-- -->/g, '');
+    const meter = name => markup.split('<div class="lim">').find(part => part.includes(`<span>${name}</span>`));
+    for (const [name, basis] of [['Gemini 5 hour', '5 requests'], ['Claude Code 5 hour', '2 requests']]) {
+      assert.match(meter(name), />estimated(, as of [^<]+)?<\/span>/, name);
+      assert.ok(meter(name).includes(`From ${basis}`), name);
+    }
+    assert.ok(!meter('Gemini weekly').includes('estimated') && meter('Gemini weekly').includes('as of'), 'the live window beside it keeps its own date');
+    // The strip, the chart, the week's table and the points by device all carry the Claude weekly estimate.
+    assert.match(markup, /61%<[^]*?estimated, /);
+    assert.ok(markup.includes('<span class="fa">estimated') && markup.includes('points of the weekly limit, estimated') && markup.includes('estimated on '));
+    assert.ok(markup.includes('weekly limit 10% used, estimated') && markup.includes('10% used, estimated') && markup.includes('<span>3 requests</span>'));
+  }
+  const vm = { total: num(3, '3', { unit: 'requests' }), days: [], weekly: { remaining: 90, resetsAt: null, checkedAt: null, resets: null, basis: '3 requests' } };
+  assert.ok(html(createElement(GrokRequestsRow, { vm, label: 'This week' })).includes('weekly limit 10% used, estimated'));
 });
 
 test('Limits shows the weekly limit once, with the computer it was read on, and splits it by device in points', () => {

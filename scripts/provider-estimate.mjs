@@ -29,8 +29,11 @@ function currentStart({last,durationMinutes,events,now}) {
     const from=reset+Math.floor((now-reset)/length)*length;
     return {from,resetsAt:from+length,base:0};
   }
+  // Uncounted logs cannot say when this window began. The average pace is the only measure left, and it runs from the
+  // reset (or the last reading) as if use had gone on, one window after another. The next reset is not known.
+  if(events===null) {const since=reset ?? checked;return {from:since+Math.floor((now-since)/length)*length,resetsAt:null,base:0};}
   let start=null;
-  for(const at of events ?? [])if(at>=(reset ?? checked) && at<=now && (start===null || at>=start+length))start=at;
+  for(const at of events)if(at>=(reset ?? checked) && at<=now && (start===null || at>=start+length))start=at;
   return start!==null && start+length>now?{from:start,resetsAt:start+length,base:0}:{from:now,resetsAt:null,base:0};
 }
 
@@ -57,7 +60,8 @@ export function estimateWindow({id,name,def,last,measured,events,plan={},now}) {
   const published=publishedLimit(id,def.durationMinutes,plan);
   if(counted!==null && published)
     return result(base+100*counted/published.limit,`${requests} on this computer against the published ${published.plan} limit of ${published.limit}${published.assumed?', plan assumed':''}`);
-  if(began!==null && read>began && last)return result(base+usedOf(measured)*(now-from)/(read-began),'the average pace before the last live reading');
+  // Never exactly 0, which would say that nothing was used.
+  if(began!==null && read>began && last)return result(Math.max(0.1,base+usedOf(measured)*(now-from)/(read-began)),'the average pace before the last live reading');
   return null;
 }
 

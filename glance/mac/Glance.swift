@@ -638,12 +638,7 @@ struct PanelView: View {
           ForEach(provider.windows) { window in
             GridRow(alignment: .center) {
               marker(window, provider.id, palette).accessibilityHidden(true)
-              VStack(alignment: .leading, spacing: 1) {
-                windowText(window.window, window).lineLimit(1).truncationMode(.tail).measured("window.\(provider.id).\(window.id).name")
-                if let asOf = window.asOf {
-                  Text(asOf).font(font(11.5)).foregroundStyle(palette.muted).lineLimit(1).truncationMode(.tail).measured("window.\(provider.id).\(window.id).asOf")
-                }
-              }
+              windowText(window.window, window).lineLimit(1).truncationMode(.tail).measured("window.\(provider.id).\(window.id).name")
               .frame(minWidth: 48, idealWidth: 84 * textScale, maxWidth: .infinity, alignment: .leading)
               .accessibilityElement(children: .ignore)
               .accessibilityLabel("\(provider.name) \(window.label)")
@@ -655,6 +650,16 @@ struct PanelView: View {
                 .gridColumnAlignment(.trailing).measured("window.\(provider.id).\(window.id).resets").accessibilityHidden(true)
             }
             .help("\(provider.name) \(window.label)")
+            // When a value was read, or that it is an estimate, on a line across the row, so it is never cut. The row
+            // above already says it to VoiceOver.
+            if let asOf = window.asOf {
+              GridRow {
+                Color.clear.frame(width: 7, height: 1)
+                Text(asOf).font(font(11.5)).foregroundStyle(palette.muted).lineLimit(1).fixedSize().measured("window.\(provider.id).\(window.id).asOf")
+                  .gridCellColumns(4)
+              }
+              .padding(.top, -5).accessibilityHidden(true)
+            }
           }
         }
       }

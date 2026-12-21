@@ -284,17 +284,80 @@ test('a computer or tool that could not be read makes totals, shares and paces U
   assert.equal(plus.tools.find(tool=>tool.id==='claude').usd,two.tools.find(tool=>tool.id==='claude').usd);
 });
 
-test('a computer last heard from before this week began adds nothing to this week and leaves the rest known',()=>{
+test('a computer that is off and last heard from before this week began adds nothing to this week and leaves the rest known',()=>{
   const now2=joined(feed()),reset=Date.parse(feed().week.windows.find(window=>window.engine==='claude' && window.durationMinutes===10080).resetsAt);
   const stale=joined(feed(summary=>{
     const row=structuredClone(summary.week.ledger[0]);
     row.host='Linux';
     for(const tool of row.tools)for(const part of tool.periods){part.end=new Date(reset-8*24*HOUR).toISOString();part.windowKnown=false;}
     summary.week.ledger.push(row);
+    summary.week.off=['Linux'];
     return summary;}));
   assert.equal(stale.engines.get('claude').usd,now2.engines.get('claude').usd);
   assert.equal(stale.engines.get('claude').shareKind,'week');
   assert.equal(stale.sessions.filter(session=>session.tool==='claude').length,now2.sessions.filter(session=>session.tool==='claude').length);
+});
+
+// A third computer whose ledger stops `weeks` weeks before the week the sample's own reading is in.
+function withOld(change=()=>{},{weeks=1,off=true,tools=['claude']}={}) {
+  return feed(summary=>{
+    const row=structuredClone(summary.week.ledger[0]);
+    row.host='Linux';
+    row.tools=row.tools.filter(tool=>tools.includes(tool.tool));
+    for(const tool of row.tools) {
+      const reset=Date.parse(summary.week.windows.find(window=>window.engine===tool.limitEngine && window.durationMinutes===10080).resetsAt);
+      for(const [index,key] of ['current','previous'].entries()) {
+        const part=tool.periods.find(entry=>entry.key===key),end=reset-(weeks+index)*7*24*HOUR-HOUR;
+        Object.assign(part,{end:new Date(end).toISOString(),start:new Date(end-7*24*HOUR).toISOString()});
+      }
+    }
+    summary.week.ledger.push(row);
+    if(off)summary.week.off=['Linux'];
+    change(summary);
+    return summary;});
+}
+const usdOf=(summary,host,key)=>summary.week.ledger.find(row=>row.host===host).tools.find(tool=>tool.tool==='claude').periods.find(part=>part.key===key).apiUsd;
+
+test('a tool only an old computer ran leaves no empty tab and no Unknown total on its engine',()=>{
+  const old=withOld(summary=>{Object.assign(summary.week.ledger[2].tools[0],{tool:'helper',name:'Helper'});});
+  const join=joined(old),plain=joined(feed());
+  assert.deepEqual(join.tools.map(tool=>tool.id),plain.tools.map(tool=>tool.id));
+  assert.equal(join.engines.get('claude').usd,plain.engines.get('claude').usd);
+  assert.deepEqual(weekView(old,{now}).tools.map(tool=>tool.id),['claude','codex']);
+  // Its last week is still there to open.
+  const alone=withOld(summary=>{summary.week.ledger=summary.week.ledger.slice(2);});
+  assert.equal(weekView(alone,{now}).table,null);
+  assert.ok(weekView(alone,{now}).hasPrevious && hasLastWeek(alone));
+});
+
+test('a computer out of reach since last week is named, and nothing is measured as if it had spent nothing',()=>{
+  const late=joined(withOld(undefined,{off:false})),off=joined(withOld());
+  assert.deepEqual([off.without,off.engines.get('claude').shareKind],[[],'week']);
+  assert.deepEqual([late.without,late.engines.get('claude').shareKind,late.engines.get('codex').shareKind],[['Linux'],'spend','week']);
+  assert.equal(late.shareOf('claude',10),null);
+  assert.ok(late.sessions.every(session=>session.share!==null),'sessions keep a share, of the spend that was counted');
+  const view=weekView(withOld(undefined,{off:false}),{now});
+  assert.deepEqual([view.table.title,view.shipped.title],['Sessions by share of spend, without Linux','Shipped this week, without Linux']);
+  assert.ok(view.running.rows.every(row=>row.rateText.endsWith(' est.')));
+});
+
+test('last week takes the period an old computer has for that week, and nothing older',()=>{
+  const plain=joined(feed(),'previous').engines.get('claude').usd;
+  const recent=withOld(),older=withOld(undefined,{weeks:3});
+  close(joined(recent,'previous').engines.get('claude').usd,plain+usdOf(recent,'Linux','current'),'the week it called current is last week');
+  assert.equal(joined(older,'previous').engines.get('claude').usd,plain);
+  assert.equal(weekView(recent,{now,period:'previous'}).headline.resets,weekView(feed(),{now,period:'previous'}).headline.resets);
+});
+
+test('a running total with an estimate in it says about, and the hidden rows say est.',()=>{
+  const guessed=feed(summary=>{
+    for(const row of summary.week.ledger)row.tools[0].periods[0].windowKnown=false;
+    const [tool]=summary.week.ledger[1].tools;
+    tool.periods[0].sessions.push({...tool.periods[0].sessions.find(session=>session.running),id:'0123456789ab',title:'One more'});
+    return summary;});
+  const {running}=weekView(guessed,{now});
+  assert.match(running.aside,/^4 sessions, about \d+\.\d% per hour$/);
+  assert.match(running.others.rateText,/^\d+\.\d%\/h est\.$/);
 });
 
 test('shares are of the week only for a real weekly window, else they are shares of spend everywhere',()=>{
