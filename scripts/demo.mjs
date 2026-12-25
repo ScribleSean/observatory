@@ -87,6 +87,18 @@ export async function checkDemo(dir,{patterns=forbidden()}={}) {
   return problems;
 }
 
+// Only the public build gets the return link and fictional-data label.
+export function demoChrome(html) {
+  if (!html.includes('<body>')) throw new Error('Missing demo body');
+  return html.replace('<body>', `<body>
+    <div style="background:var(--panel);border-bottom:1px solid var(--line)">
+      <div class="wrap" style="display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px">
+        <a href="../" style="color:inherit;padding:12px 0;text-underline-offset:3px">← Observatory</a>
+        <span><b>Demo</b> · Fictional data</span>
+      </div>
+    </div>`);
+}
+
 if (process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
   const out=path.join(ROOT,'dist','demo');
   await rm(out,{recursive:true,force:true});
@@ -96,7 +108,7 @@ if (process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta
   await mkdir(path.join(out,'fonts'));
   for (const [pkg,font] of LANDING_FONTS) await cp(path.join(ROOT,'node_modules','@fontsource',pkg,'files',font),path.join(out,'fonts',font));
   const page=path.join(demoDir,'index.html');
-  await writeFile(page,withLinkPreview(await readFile(page,'utf8'),{url:`${DEMO_URL}demo/`}));
+  await writeFile(page,withLinkPreview(demoChrome(await readFile(page,'utf8')),{url:`${DEMO_URL}demo/`}));
   await mkdir(path.join(demoDir,'local'));
   const file=path.join(demoDir,'local','combined.json');
   execFileSync(process.execPath,[path.join(ROOT,'scripts','preview.mjs')],{env:{...process.env,PREVIEW_OUT:file},stdio:'ignore'});

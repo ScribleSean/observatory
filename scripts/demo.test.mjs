@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-import {checkDemo,withLinkPreview,DEMO_URL,LANDING_DESCRIPTION} from './demo.mjs';
+import {demoChrome,checkDemo,withLinkPreview,DEMO_URL,LANDING_DESCRIPTION} from './demo.mjs';
 import {renderLanding,landingData,demoSnapshot,LANDING_FONTS,SETUP_PROMPT} from './landing.mjs';
 import {snapshotNow} from '../lib/demo-clock.mjs';
 import {sampleR2Combined} from '../lib/sample-r2.mjs';
@@ -241,4 +241,11 @@ test('the landing script parses, and the week figures are the dashboard\'s own, 
   }
   assert.match(week,/not deduplicated/,'a sum across computers says so');
   assert.match(week,/Last 7 days/,'the chart says which days it covers');
+});
+
+test('public demo identifies fictional data before the dashboard loads and links back under a subpath', () => {
+  const html=demoChrome('<body><div id="root"></div></body>');
+  assert.match(html,/href="\.\.\/".*Observatory/);
+  assert.match(html,/Fictional data[\s\S]*id="root"/);
+  assert.throws(()=>demoChrome('<main></main>'));
 });
