@@ -41,7 +41,7 @@
   const labelWidth = new Float64Array(count), spot = new Int8Array(count), placed = new Float64Array(count * 4), plates = new Float64Array(16 * 4), bx = new Float64Array(count), by = new Float64Array(count), bd = new Float64Array(count), bt = new Float64Array(count);
   const glows = new Float64Array(rings.length), targets = new Float64Array(rings.length);
 
-  let W = 0, H = 0, dpr = 1, CX = 0, CY = 0, R = 0, phone = false;
+  let W = 0, H = 0, dpr = 1, CX = 0, CY = 0, R = 0, phone = false, callouts = true;
   let gridLayer = null, ringLayer = null, ringPaths = [], labelFont = '', detailFont = '', labelSize = 12;
   const layer = () => { const canvas = document.createElement('canvas'); canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); return canvas; };
   let PX = 0, PY = 0;
@@ -62,6 +62,7 @@
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     sky.width = Math.round(W * dpr); sky.height = Math.round(H * dpr);
     phone = W < 700;
+    callouts = !phone || window.innerWidth > 900; // beside the headline the frame is narrow on a laptop too
     CX = W * 0.5; CY = H * 0.52;
     R = phone ? W * 0.56 : Math.min(W * 0.42, H * 0.44 / K);
     labelSize = phone ? 10 : 13;
@@ -178,7 +179,7 @@
     let shown = 0;
     for (let index = 0; index < count; index++) {
       const body = bodies[index];
-      if (phone || !body.name || bd[index] <= 0) continue;
+      if (!callouts || !body.name || bd[index] <= 0) continue;
       const width = labelWidth[index], height = labelSize * 2 + 6;
       let chosen = -1;
       for (let attempt = 0; attempt < 4 && chosen < 0; attempt++) {
